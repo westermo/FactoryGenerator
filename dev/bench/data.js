@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797245869355,
+  "lastUpdate": 1797245871591,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2372,6 +2372,102 @@ window.BENCHMARK_DATA = {
             "value": 774134.1897424768,
             "unit": "ns",
             "range": "± 82802.0896139684"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "37ab51e008e60ea50a56ad7ee398b42f0c2ab9d6",
+          "message": "Add generated IMap<TKey, TResult> generic service maps (#33)\n\nInjecting IMap<TKey, TResult> makes the generator infer the generic service family (e.g. IHandler<T>) from registered closed services and emit an exact-type switch, avoiding runtime Type dictionaries. Maps are cached per container/scope, supported by static extensions, honor [Boolean] gates, and fall back across chained generated containers. Ambiguous families report FG005 only when a selected constructor needs the map.",
+          "timestamp": "2026-12-14T11:46:50+01:00",
+          "tree_id": "232cbed46c8afec0b700dd12d7b3c13d87a744f8",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/37ab51e008e60ea50a56ad7ee398b42f0c2ab9d6"
+        },
+        "date": 1797245871574,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 7360463.584848482,
+            "unit": "ns",
+            "range": "± 401923.90216842457"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph_StaticExtensionsEnabled",
+            "value": 11095265.452107277,
+            "unit": "ns",
+            "range": "± 712093.49529862"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 2068744.365234375,
+            "unit": "ns",
+            "range": "± 38800.34212056759"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsDisabled",
+            "value": 385586.8428955078,
+            "unit": "ns",
+            "range": "± 7425.346924221483"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsEnabled",
+            "value": 561350.5905598958,
+            "unit": "ns",
+            "range": "± 89739.18928769666"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 3236409.8451286764,
+            "unit": "ns",
+            "range": "± 63322.89606801151"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 1058329.921875,
+            "unit": "ns",
+            "range": "± 17052.8175960518"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 39782.794416155135,
+            "unit": "ns",
+            "range": "± 359.283696239404"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 255590.95785757212,
+            "unit": "ns",
+            "range": "± 1630.9326288866146"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 499303.30528846156,
+            "unit": "ns",
+            "range": "± 5155.570818503077"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 503452.5438701923,
+            "unit": "ns",
+            "range": "± 6743.399960216842"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 390125.4307789522,
+            "unit": "ns",
+            "range": "± 4981.769861416537"
           }
         ]
       }
