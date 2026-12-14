@@ -182,4 +182,70 @@ namespace FactoryGenerator
         public override int GetHashCode() => ContainingTypeFullName.GetHashCode();
     }
 
+    /// <summary>
+    /// A requested <c>IMap&lt;TKey, TResult&gt;</c> and the closed generic services it maps to.
+    /// An ambiguous map is not generated; it only produces a diagnostic if a selected constructor needs it.
+    /// </summary>
+    public sealed class MapData : IEquatable<MapData>
+    {
+        public string ServiceTypeFullName { get; }
+        public string MemberName { get; }               // MemberName(map type) without "()"
+        public string KeyTypeFullName { get; }
+        public string ResultTypeFullName { get; }
+        public ImmutableArray<MapEntry> Entries { get; }
+        public ImmutableArray<string> AmbiguousFamilies { get; }
+
+        public bool IsAmbiguous => !AmbiguousFamilies.IsEmpty;
+
+        public MapData(
+            string serviceTypeFullName, string memberName, string keyTypeFullName, string resultTypeFullName,
+            ImmutableArray<MapEntry> entries, ImmutableArray<string> ambiguousFamilies)
+        {
+            ServiceTypeFullName = serviceTypeFullName;
+            MemberName = memberName;
+            KeyTypeFullName = keyTypeFullName;
+            ResultTypeFullName = resultTypeFullName;
+            Entries = entries;
+            AmbiguousFamilies = ambiguousFamilies;
+        }
+
+        public bool Equals(MapData? other)
+        {
+            if (other is null) return false;
+            if (ReferenceEquals(this, other)) return true;
+            return ServiceTypeFullName == other.ServiceTypeFullName
+                && MemberName == other.MemberName
+                && KeyTypeFullName == other.KeyTypeFullName
+                && ResultTypeFullName == other.ResultTypeFullName
+                && Entries.SequenceEqual(other.Entries)
+                && AmbiguousFamilies.SequenceEqual(other.AmbiguousFamilies);
+        }
+
+        public override bool Equals(object? obj) => obj is MapData other && Equals(other);
+        public override int GetHashCode() => ServiceTypeFullName.GetHashCode();
+    }
+
+    /// <summary>One key of a <see cref="MapData"/>: the key type and the closed service registered for it.</summary>
+    public sealed class MapEntry : IEquatable<MapEntry>
+    {
+        public string KeyTypeFullName { get; }
+        public string KeyMemberName { get; }            // MemberName(key type) without "()"
+        public string ServiceTypeFullName { get; }
+
+        public MapEntry(string keyTypeFullName, string keyMemberName, string serviceTypeFullName)
+        {
+            KeyTypeFullName = keyTypeFullName;
+            KeyMemberName = keyMemberName;
+            ServiceTypeFullName = serviceTypeFullName;
+        }
+
+        public bool Equals(MapEntry? other) =>
+            other is not null
+            && KeyTypeFullName == other.KeyTypeFullName
+            && KeyMemberName == other.KeyMemberName
+            && ServiceTypeFullName == other.ServiceTypeFullName;
+
+        public override bool Equals(object? obj) => obj is MapEntry other && Equals(other);
+        public override int GetHashCode() => KeyTypeFullName.GetHashCode();
+    }
 }

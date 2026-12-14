@@ -46,6 +46,15 @@ public interface IContainerLocalCollectionResolver
     bool TryResolveLocalCollection(Type type, out object? resolved);
 }
 
+/// <summary>
+/// Resolves a generated container's own <see cref="IMap{TKey,TResult}"/> without delegating to the
+/// rest of its chain. Used by <see cref="MapChain"/> to fall back across chained containers.
+/// </summary>
+public interface IContainerLocalMapResolver
+{
+    bool TryResolveLocalMap(Type type, out object? resolved);
+}
+
 public interface IServiceProviderBackedContainer
 {
 }

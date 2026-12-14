@@ -243,6 +243,49 @@ On C# 14+, the static path also works:
 `Worker.Resolve(container, loggerFactory)` shares the container's cached logger,
 while `Worker.Resolve(null, loggerFactory)` constructs a fresh typed wrapper.
 
+### Generic Service Maps
+
+Inject `FactoryGenerator.IMap<TKey, TResult>` (included in the
+`FactoryGenerator.Attributes` package) to look up a closed generic service by the type
+argument used to register it. The generator infers the generic service family from the
+registered single-argument generic interfaces whose type argument converts to `TKey`
+and whose closed interface converts to `TResult`, following C# conversion rules
+(so `object` and covariant results work):
+
+```csharp
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+public interface IDevice;
+public interface IHandler;
+public interface IDeviceHandler<T> : IHandler where T : IDevice;
+
+[Inject, Scoped]
+public sealed class Router(IMap<IDevice, IHandler> handlers)
+{
+    public IHandler For(IDevice device) => handlers.Get(device);
+    public IHandler? For<TDevice>() where TDevice : IDevice => handlers.GetOrDefault<TDevice>();
+}
+```
+
+- `Get(key)` matches the key's exact runtime type; `Get<T>()` matches the exact type
+  argument. `Get` throws `InvalidOperationException` when no mapping exists, while
+  `GetOrDefault` returns `null`. This includes services whose implementations are all
+  `[Boolean]`-gated while none of their booleans are set.
+- Each container and lifetime scope creates its map once, and resolves mapped services
+  through itself, so `[Singleton]`, `[Scoped]`, overrides and `[Boolean]` selection
+  behave as they do for `Resolve`.
+- Keys a container cannot map are looked up in the other generated containers of its
+  chain (both base and inheriting containers), so plugins can contribute mappings.
+- An explicit `[Inject]` implementation of the requested `IMap<TKey, TResult>` takes
+  precedence. When one matching family derives from another (for example via
+  `[InheritInterfaces]`), the most derived family is used. If unrelated families still
+  match, the map is not generated, and error `FG005` is reported if a selected
+  constructor or method needs it.
+- Generation is dependency-driven: an injected constructor or method must request the
+  map. Static extensions resolve the same map, taking any `[Boolean]` or external
+  inputs of the mapped services as parameters.
+
 ### Static Extensions (C# 14 / .NET 10+)
 
 When targeting C# 14 or later, FactoryGenerator automatically emits [static extension methods](https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-14#extension-members) for every registered interface. This provides a dictionary-free, inline resolution path that the JIT can aggressively optimize.

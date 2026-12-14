@@ -38,6 +38,14 @@ namespace FactoryGenerator
             category: DiagnosticCategory,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        internal static readonly DiagnosticDescriptor AmbiguousMap = new(
+            id: "FG005",
+            title: "Ambiguous generic service map",
+            messageFormat: "{0}",
+            category: DiagnosticCategory,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 
     /// <summary>

@@ -36,18 +36,22 @@ namespace FactoryGenerator
 
         private sealed class StaticExtensionSpec
         {
-            public StaticExtensionSpec(string typeFullName, string typeMemberName, string extensionClassName, List<InjectionData> possibilities)
+            public StaticExtensionSpec(string typeFullName, string typeMemberName, string extensionClassName, List<InjectionData> possibilities, MapData? map = null)
             {
                 TypeFullName = typeFullName;
                 TypeMemberName = typeMemberName;
                 ExtensionClassName = extensionClassName;
                 Possibilities = possibilities;
+                Map = map;
             }
 
             public string TypeFullName { get; }
             public string TypeMemberName { get; }
             public string ExtensionClassName { get; }
             public List<InjectionData> Possibilities { get; }
+
+            /// <summary>Set for a generated <c>IMap</c>, whose requirements are those of the services it maps to.</summary>
+            public MapData? Map { get; }
             public List<string> BooleanKeys { get; } = new List<string>();
             public List<ParameterData> ExternalParameters { get; } = new List<ParameterData>();
             public List<StaticDependencyReference> Dependencies { get; } = new List<StaticDependencyReference>();
@@ -90,7 +94,7 @@ namespace FactoryGenerator
             // emission (BuildStaticCreateExpression) below, so each injection's constructor is
             // selected once instead of twice — see GetCachedBestConstructor.
             var constructorCache = new Dictionary<InjectionData, ConstructorData?>();
-            var specs = BuildStaticExtensionSpecs(interfaceInjectors, interfaceMemberNames, availableInterfaces, constructorCache);
+            var specs = BuildStaticExtensionSpecs(interfaceInjectors, interfaceMemberNames, availableInterfaces, analysis.GeneratedMaps, constructorCache);
 
             var reservedNames = BuildStaticExtensionReservedNames(specs, interfaceMemberNames);
             var externalIdentifiers = BuildExternalParameterIdentifiers(specs.Values.SelectMany(spec => spec.ExternalParameters), reservedNames);
@@ -146,18 +150,40 @@ namespace FactoryGenerator
                                     }
                                     """);
             }
+
+            foreach (var spec in specs.Values.Where(spec => spec.Map is not null))
+            {
+                context.AddSource($"FactoryGenerator.StaticExtensions/{spec.ExtensionClassName}.g.cs",
+                                  $$"""
+                                    {{usings}}
+                                    [GeneratedCode("{{ToolName}}", "{{Version}}")]
+                                    internal static class {{spec.ExtensionClassName}}
+                                    {
+                                    {{RenderStaticMap(spec, specs, booleanIdentifiers, externalIdentifiers)}}
+                                    }
+                                    """);
+            }
         }
 
         private static Dictionary<string, StaticExtensionSpec> BuildStaticExtensionSpecs(
             Dictionary<string, List<InjectionData>> interfaceInjectors,
             Dictionary<string, string> interfaceMemberNames,
             HashSet<string> availableInterfaces,
+            IEnumerable<MapData> maps,
             Dictionary<InjectionData, ConstructorData?> constructorCache)
         {
             var specs = interfaceInjectors.ToDictionary(
                 pair => pair.Key,
                 pair => CreateDirectStaticExtensionSpec(pair.Key, pair.Value, interfaceMemberNames[pair.Key], availableInterfaces, interfaceInjectors, constructorCache),
                 StringComparer.Ordinal);
+
+            foreach (var map in maps)
+            {
+                var spec = new StaticExtensionSpec(map.ServiceTypeFullName, map.MemberName, map.MemberName + "Extensions", new List<InjectionData>(), map);
+                foreach (var entry in map.Entries.Where(entry => interfaceInjectors.ContainsKey(entry.ServiceTypeFullName)))
+                    AddDistinctDependency(spec.Dependencies, new StaticDependencyReference(entry.ServiceTypeFullName, false));
+                specs[map.ServiceTypeFullName] = spec;
+            }
 
             PropagateStaticExtensionRequirements(specs);
 
@@ -207,7 +233,7 @@ namespace FactoryGenerator
                         AddDistinctDependency(spec.Dependencies, new StaticDependencyReference(lambda.ContainingTypeFullName, false));
 
                     foreach (var parameter in lambda.MethodParameters)
-                        AddStaticParameterRequirement(spec, parameter, interfaceInjectors);
+                        AddStaticParameterRequirement(spec, parameter, availableInterfaces, interfaceInjectors);
 
                     continue;
                 }
@@ -217,13 +243,14 @@ namespace FactoryGenerator
                     continue;
 
                 foreach (var parameter in constructor.Parameters)
-                    AddStaticParameterRequirement(spec, parameter, interfaceInjectors);
+                    AddStaticParameterRequirement(spec, parameter, availableInterfaces, interfaceInjectors);
             }
         }
 
         private static void AddStaticParameterRequirement(
             StaticExtensionSpec spec,
             ParameterData parameter,
+            HashSet<string> availableInterfaces,
             Dictionary<string, List<InjectionData>> interfaceInjectors)
         {
             if (parameter.IsCollection)
@@ -237,7 +264,7 @@ namespace FactoryGenerator
                                  ? parameter.TypeFullName.TrimEnd('?')
                                  : parameter.TypeFullName;
 
-            if (interfaceInjectors.ContainsKey(typeLookup))
+            if (availableInterfaces.Contains(typeLookup))
             {
                 AddDistinctDependency(spec.Dependencies, new StaticDependencyReference(typeLookup, false));
                 return;
@@ -323,7 +350,12 @@ namespace FactoryGenerator
                                            "ResolveAllCore",
                                            "StaticResolveState",
                                            "EnterCollection",
-                                           "ExitCollection"
+                                           "ExitCollection",
+                                           "Map",
+                                           "Get",
+                                           "GetOrDefault",
+                                           "keyType",
+                                           "chain"
                                        });
         }
 
@@ -648,7 +680,7 @@ namespace FactoryGenerator
         {
             if (parameter.IsCollection && parameter.CollectionElementFullName is not null)
             {
-                if (!specs.TryGetValue(parameter.CollectionElementFullName, out var collectionSpec))
+                if (!specs.TryGetValue(parameter.CollectionElementFullName, out var collectionSpec) || collectionSpec.Map is not null)
                 {
                     var resolvedCollectionName = "resolvedCollection_" + parameter.Name;
                     var fallbackCollection = $@"container != null && container.TryResolve<IEnumerable<{parameter.CollectionElementFullName}>>(out var {resolvedCollectionName})

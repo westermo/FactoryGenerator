@@ -18,27 +18,33 @@ namespace FactoryGenerator
         /// <summary>
         /// A symbol found by <see cref="FindMethods"/>. <see cref="Data"/> is null for open generic factory
         /// templates, which only become injections once specialized by <see cref="ExpandGenericFactories"/>.
+        /// <see cref="Services"/> are the service types the injection is registered as.
         /// </summary>
         private readonly struct DiscoveredInjection
         {
-            public DiscoveredInjection(ISymbol symbol, InjectionData? data)
+            public DiscoveredInjection(ISymbol symbol, InjectionData? data, ImmutableArray<INamedTypeSymbol> services)
             {
                 Symbol = symbol;
                 Data = data;
+                Services = services;
             }
 
             public ISymbol Symbol { get; }
             public InjectionData? Data { get; }
+            public ImmutableArray<INamedTypeSymbol> Services { get; }
         }
 
-        private static ImmutableArray<InjectionData> ExpandGenericFactories(
+        /// <summary>
+        /// Returns every concrete injection (templates removed) followed by the closed specializations of the
+        /// open generic factory templates that injected code depends on.
+        /// </summary>
+        private static List<DiscoveredInjection> ExpandGenericFactories(
             List<DiscoveredInjection> discovered,
             Compilation compilation,
             CancellationToken token)
         {
             var expanded = discovered
                 .Where(injection => injection.Data is not null)
-                .Select(injection => injection.Data!)
                 .ToList();
             var templates = discovered
                 .Where(injection => injection.Data is null)
@@ -46,10 +52,10 @@ namespace FactoryGenerator
                 .Where(template => template.ContainingType.TypeParameters.Length == 0)
                 .ToArray();
             if (templates.Length == 0)
-                return expanded.ToImmutableArray();
+                return expanded;
 
             var registeredTypes = new HashSet<string>(
-                expanded.SelectMany(injection => injection.InterfaceFullNames),
+                expanded.SelectMany(injection => injection.Data!.InterfaceFullNames),
                 StringComparer.Ordinal);
             var pendingTypes = new Queue<ITypeSymbol>();
             var visitedTypes = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -80,33 +86,35 @@ namespace FactoryGenerator
                     if (!expandedFactories.Add(template.ToDisplayString() + "=>" + serviceTypeName))
                         continue;
 
-                    var closedInjection = Injection.Create(closedMethod, closedMethod.GetAttributes(), token);
+                    var closedInjection = Injection.Create(closedMethod, closedMethod.GetAttributes(), token, out var services);
                     if (closedInjection is null)
                         continue;
 
-                    expanded.Add(closedInjection);
+                    expanded.Add(new DiscoveredInjection(closedMethod, closedInjection, services));
                     AddDependencyTypes(closedMethod, pendingTypes, visitedTypes);
                 }
             }
 
-            return expanded.ToImmutableArray();
+            return expanded;
         }
+
+        /// <summary>
+        /// Mirrors the parameters <see cref="Injection.Create(ISymbol, ImmutableArray{AttributeData}, CancellationToken)"/>
+        /// extracts: constructor parameters for types, method parameters for factory methods, nothing for properties.
+        /// </summary>
+        private static IEnumerable<IParameterSymbol> GetInjectedParameters(ISymbol symbol) => symbol switch
+        {
+            INamedTypeSymbol type => type.Constructors.SelectMany(constructor => constructor.Parameters),
+            IMethodSymbol method => method.Parameters,
+            _ => Enumerable.Empty<IParameterSymbol>()
+        };
 
         private static void AddDependencyTypes(
             ISymbol symbol,
             Queue<ITypeSymbol> pendingTypes,
             HashSet<ITypeSymbol> visitedTypes)
         {
-            // Mirrors the parameters Injection.Create extracts: constructor parameters for types,
-            // method parameters for factory methods, nothing for properties.
-            IEnumerable<IParameterSymbol> parameters = symbol switch
-            {
-                INamedTypeSymbol type => type.Constructors.SelectMany(constructor => constructor.Parameters),
-                IMethodSymbol method => method.Parameters,
-                _ => Enumerable.Empty<IParameterSymbol>()
-            };
-
-            foreach (var parameter in parameters)
+            foreach (var parameter in GetInjectedParameters(symbol))
             {
                 var type = parameter.Type;
                 if (SymbolUtility.GetCollectionKind(type) != CollectionKind.None)
