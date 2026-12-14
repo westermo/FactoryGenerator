@@ -277,7 +277,7 @@ public partial class {ClassName}
 
         public {resultTypeName}? GetOrDefault({keyTypeName} key)
         {{
-            if ((object)key is null)
+            if ((object?)key is null)
                 throw new global::System.ArgumentNullException(nameof(key));{valueLookup}
             return ({chainContainer}) is {{ }} chain ? global::FactoryGenerator.MapChain.GetOrDefault<{keyTypeName}, {resultTypeName}>(chain, key) : null;
         }}
