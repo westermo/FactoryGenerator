@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797250958111,
+  "lastUpdate": 1797250960179,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2816,6 +2816,102 @@ window.BENCHMARK_DATA = {
             "value": 630045.8189174107,
             "unit": "ns",
             "range": "± 10763.66518602083"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bfa5fbe43470add348282facdf68486a6b360792",
+          "message": "Avoid CS8600 in generated IMap null checks (#35)\n\n`(object)key is null` warns under the generated files' `#nullable enable`,\nwhich breaks consumers that treat warnings as errors.",
+          "timestamp": "2026-12-14T13:11:00+01:00",
+          "tree_id": "d6c0662cb97e9dc8c3241ef36f096e352e1e1f87",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/bfa5fbe43470add348282facdf68486a6b360792"
+        },
+        "date": 1797250960164,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 8221054.496969697,
+            "unit": "ns",
+            "range": "± 369147.1205084948"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph_StaticExtensionsEnabled",
+            "value": 12082169.14814815,
+            "unit": "ns",
+            "range": "± 540111.6576252758"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 2958291.7276041666,
+            "unit": "ns",
+            "range": "± 683094.6849376037"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsDisabled",
+            "value": 410719.28141276044,
+            "unit": "ns",
+            "range": "± 3732.2813119374646"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsEnabled",
+            "value": 519194.6513671875,
+            "unit": "ns",
+            "range": "± 2540.709896728877"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 3497863.4969951925,
+            "unit": "ns",
+            "range": "± 40864.473377479335"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 1141527.3016826923,
+            "unit": "ns",
+            "range": "± 6361.754247300468"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 41892.908991887016,
+            "unit": "ns",
+            "range": "± 328.05921324652394"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 263060.4815848214,
+            "unit": "ns",
+            "range": "± 1215.0214085409423"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 529814.0573918269,
+            "unit": "ns",
+            "range": "± 3198.2979283923323"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 528925.5561899039,
+            "unit": "ns",
+            "range": "± 3294.642393026413"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 487607.7210286458,
+            "unit": "ns",
+            "range": "± 109840.90360084345"
           }
         ]
       }
