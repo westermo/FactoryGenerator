@@ -231,6 +231,56 @@ public static class Probe
     }
 
     [Test]
+    public void GenericServiceMapsSupportKeysThatAreNotValidConstraints()
+    {
+        var assemblyName = "GenericMapKeys" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace {{assemblyName}}
+{
+public interface IBase;
+public interface IHandler<T> : IBase;
+public sealed class Alpha;
+
+[Inject]
+public sealed class AlphaHandler : IHandler<Alpha>;
+
+[Inject]
+public sealed class IntHandler : IHandler<int>;
+
+[Inject]
+public sealed class StringHandler : IHandler<string>;
+
+[Inject, Self]
+public sealed class Consumer(IMap<object, IBase> objects, IMap<int, IBase> ints, IMap<string, IBase> strings)
+{
+    public string Describe() =>
+        string.Join(",", Name(objects.Get(new Alpha())), Name(objects.Get(1)), Name(objects.GetOrDefault<string>()), Name(objects.GetOrDefault(1.0)),
+                    Name(ints.Get<int>()), Name(strings.Get("text")));
+
+    private static string Name(object? value) => value?.GetType().Name ?? "null";
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
+        using var container = (IContainer)Activator.CreateInstance(assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!)!;
+        var consumerType = assembly.GetType($"{assemblyName}.Consumer")!;
+        consumerType.GetMethod("Describe")!.Invoke(container.Resolve(consumerType), null)
+            .ShouldBe("AlphaHandler,IntHandler,StringHandler,null,IntHandler,StringHandler");
+    }
+
+    [Test]
     public void GenericServiceMapsFallBackAcrossChainedContainers()
     {
         var hostAssemblyName = "GenericMapHost" + Guid.NewGuid().ToString("N");

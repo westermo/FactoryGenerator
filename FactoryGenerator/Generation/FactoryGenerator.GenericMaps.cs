@@ -271,6 +271,8 @@ public partial class {ClassName}
             var mapType = map.ServiceTypeFullName;
             var keyTypeName = map.KeyTypeFullName;
             var resultTypeName = map.ResultTypeFullName;
+            // The generic members are explicit implementations: they inherit `where T : TKey` from IMap, which cannot be
+            // restated when TKey is object, a value type or a sealed type.
             return $@"        public {resultTypeName} Get({keyTypeName} key) => GetOrDefault(key) ?? throw global::FactoryGenerator.MapChain.MissingMapping(typeof({mapType}), key.GetType());
 
         public {resultTypeName}? GetOrDefault({keyTypeName} key)
@@ -280,9 +282,9 @@ public partial class {ClassName}
             return ({chainContainer}) is {{ }} chain ? global::FactoryGenerator.MapChain.GetOrDefault<{keyTypeName}, {resultTypeName}>(chain, key) : null;
         }}
 
-        public {resultTypeName} Get<T>() where T : {keyTypeName} => GetOrDefault<T>() ?? throw global::FactoryGenerator.MapChain.MissingMapping(typeof({mapType}), typeof(T));
+        {resultTypeName} {mapType}.Get<T>() => (({mapType})this).GetOrDefault<T>() ?? throw global::FactoryGenerator.MapChain.MissingMapping(typeof({mapType}), typeof(T));
 
-        public {resultTypeName}? GetOrDefault<T>() where T : {keyTypeName}
+        {resultTypeName}? {mapType}.GetOrDefault<T>()
         {{{typeLookup}
             return ({chainContainer}) is {{ }} chain ? global::FactoryGenerator.MapChain.GetOrDefault<{keyTypeName}, {resultTypeName}, T>(chain) : null;
         }}{resolveMethods}";
