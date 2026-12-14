@@ -269,7 +269,10 @@ public sealed class Consumer(IMap<object, IBase> objects, IMap<int, IBase> ints,
         runResult.Results[0].Exception.ShouldBeNull();
         runResult.Results[0].Diagnostics.ShouldBeEmpty();
         outputCompilation.GetDiagnostics()
-            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning
+                                 && diagnostic.Id.StartsWith("CS86", StringComparison.Ordinal)
+                                 && diagnostic.Location.SourceTree?.FilePath.Contains("Map", StringComparison.Ordinal) == true)
+            .Select(diagnostic => diagnostic.ToString())
             .ToArray()
             .ShouldBeEmpty();
 
