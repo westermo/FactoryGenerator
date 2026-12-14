@@ -33,6 +33,7 @@ namespace FactoryGenerator
             var resolutions = ResolveInjections(ordered, availableInterfaceFullNames);
 
             CheckForCycles(interfaceInjectors, availableInterfaceFullNames, resolutions);
+            ValidateMapRequests(analysis.Maps, ordered, resolutions);
             log.Log(LogLevel.Debug, "Starting Code Generation");
             var usingStatements = $@"
 using System;
@@ -52,7 +53,7 @@ namespace {assemblyName}.Generated;
 // Not sealed: {LifetimeName} is a thin subclass (see Constructor.g.cs) that reuses every member
 // declared here instead of duplicating them. Root-vs-scope singleton ownership is resolved via
 // m_singletonOwner (see SymbolUtility.SingletonFactory), not virtual dispatch.
-public partial class {ClassName} : IContainer, IContainerScopeFactory, IContainerRegistrationMetadata, IContainerCacheInvalidator, IAsyncDisposable, IContainerLocalCollectionResolver
+public partial class {ClassName} : IContainer, IContainerScopeFactory, IContainerRegistrationMetadata, IContainerCacheInvalidator, IAsyncDisposable, IContainerLocalCollectionResolver, IContainerLocalMapResolver
 {{
     
 #pragma warning restore CS0169, CS0414
@@ -285,6 +286,13 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                             .Concat(interfaceMemberNames.Values)
                                                             .Concat(ordered.Select(injection => injection.Name.Replace("()", string.Empty)))
                                                             .Concat(ordered.Select(injection => injection.LazyFieldName))
+                                                            .Concat(analysis.GeneratedMaps.SelectMany(map => new[]
+                                                            {
+                                                                map.MemberName,
+                                                                "m_" + map.MemberName,
+                                                                "m_local_" + map.MemberName,
+                                                                GetMapClassName(map)
+                                                            }))
                                                             .Concat(new[]
                                                             {
                                                                 "Base",
@@ -295,6 +303,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                                 "Resolve",
                                                                 "TryResolve",
                                                                 "TryResolveLocalCollection",
+                                                                "TryResolveLocalMap",
                                                                 "IsRegistered",
                                                                 "GetBoolean",
                                                                 "GetBooleans",
@@ -375,6 +384,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                              externalParameters.Select(parameter => $"this.{parameter.Name} = Base.Resolve<{parameter.TypeFullName}>();"));
 
             var interfacePairs = interfaceInjectors.Keys.Select(k => (TypeName: k, MemberName: interfaceMemberNames[k])).ToList();
+            interfacePairs.AddRange(analysis.GeneratedMaps.Select(map => (TypeName: map.ServiceTypeFullName, map.MemberName)));
             // ReadOnlySpan is a ref struct and cannot be placed in the lookup dictionary
             var localizedForDict = localizedParameters.Where(p => p.CollectionKind != CollectionKind.ReadOnlySpan).ToList();
             var localizedPairs = DistinctByTypeName(localizedForDict
@@ -396,6 +406,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                                                             dictSize, interfacePairs, localizedPairs, enumerablePairs, constructorPairs, localCollectionPairs,
                                                                                             externalParameters, resolvedConstructorAssignments, booleanParameters, allArguments));
             Declarations(usingStatements, declarations, ClassName, context);
+            context.AddSource($"FactoryGenerator.{ClassName}/Maps.g.cs", RenderContainerMaps(usingStatements, analysis, booleanIdentifiers));
             ArrayDeclarations(usingStatements, arrayDeclarations, ClassName, context);
 
             // LifetimeScope: a thin subclass of {ClassName} (see the Constructor above for the

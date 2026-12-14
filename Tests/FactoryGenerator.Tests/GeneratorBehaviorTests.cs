@@ -13,6 +13,359 @@ namespace FactoryGenerator.Tests;
 public class GeneratorBehaviorTests
 {
     [Test]
+    public void GenericServiceMapsResolveByValueAndTypeWithoutLosingScope()
+    {
+        var assemblyName = "GenericMap" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+
+namespace {{assemblyName}}
+{
+public interface IKey;
+public interface IBase;
+public interface IHandler<T> : IBase where T : IKey;
+public sealed class Alpha : IKey;
+public sealed class Beta : IKey;
+public sealed class Unmapped : IKey;
+
+[Inject, Scoped]
+public sealed class AlphaHandler : IHandler<Alpha>;
+
+[Inject, Singleton]
+public sealed class BetaHandler : IHandler<Beta>;
+
+[Inject, Self]
+public sealed class Consumer(IMap<IKey, IBase> map)
+{
+    public IMap<IKey, IBase> Map { get; } = map;
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
+        var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!;
+        var consumerType = assembly.GetType($"{assemblyName}.Consumer")!;
+        var mapType = typeof(IMap<,>).MakeGenericType(
+            assembly.GetType($"{assemblyName}.IKey")!,
+            assembly.GetType($"{assemblyName}.IBase")!);
+        var getByValue = mapType.GetMethods().Single(method => method.Name == "Get" && !method.IsGenericMethod);
+        var getOrDefaultByValue = mapType.GetMethods().Single(method => method.Name == "GetOrDefault" && !method.IsGenericMethod);
+        var getByType = mapType.GetMethods().Single(method => method.Name == "Get" && method.IsGenericMethod);
+        var getOrDefaultByType = mapType.GetMethods().Single(method => method.Name == "GetOrDefault" && method.IsGenericMethod);
+
+        using var container = (IContainer)Activator.CreateInstance(containerType)!;
+        var consumer = container.Resolve(consumerType);
+        var map = consumerType.GetProperty("Map")!.GetValue(consumer)!;
+        var alpha = Activator.CreateInstance(assembly.GetType($"{assemblyName}.Alpha")!)!;
+        var beta = Activator.CreateInstance(assembly.GetType($"{assemblyName}.Beta")!)!;
+        var unmapped = Activator.CreateInstance(assembly.GetType($"{assemblyName}.Unmapped")!)!;
+
+        var alphaByValue = getByValue.Invoke(map, [alpha])!;
+        getOrDefaultByValue.Invoke(map, [alpha]).ShouldBeSameAs(alphaByValue);
+        getByType.MakeGenericMethod(alpha.GetType()).Invoke(map, null).ShouldBeSameAs(alphaByValue);
+        getOrDefaultByType.MakeGenericMethod(unmapped.GetType()).Invoke(map, null).ShouldBeNull();
+        getOrDefaultByValue.Invoke(map, [unmapped]).ShouldBeNull();
+        Should.Throw<System.Reflection.TargetInvocationException>(() => getByValue.Invoke(map, [unmapped]))
+            .InnerException.ShouldBeOfType<InvalidOperationException>();
+        getByValue.Invoke(map, [beta]).ShouldBeOfType(assembly.GetType($"{assemblyName}.BetaHandler")!);
+        container.Resolve(mapType).ShouldBeSameAs(map);
+        consumerType.GetProperty("Map")!.GetValue(container.Resolve(consumerType)).ShouldBeSameAs(map);
+
+        var scope = container.BeginLifetimeScope();
+        try
+        {
+            var scopedConsumer = scope.Resolve(consumerType);
+            var scopedMap = consumerType.GetProperty("Map")!.GetValue(scopedConsumer)!;
+            scopedMap.ShouldNotBeSameAs(map);
+            scope.Resolve(mapType).ShouldBeSameAs(scopedMap);
+            var scopedAlpha = getByValue.Invoke(scopedMap, [alpha]);
+            scopedAlpha.ShouldNotBeSameAs(alphaByValue);
+            getByValue.Invoke(scopedMap, [alpha]).ShouldBeSameAs(scopedAlpha);
+        }
+        finally
+        {
+            scope.Dispose();
+        }
+    }
+
+    [Test]
+    public void GenericServiceMapsReportAmbiguousFamilies()
+    {
+        const string source = """
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IKey;
+public interface IBase;
+public interface IFirst<T> : IBase where T : IKey;
+public interface ISecond<T> : IBase where T : IKey;
+public sealed class Alpha : IKey;
+
+[Inject]
+public sealed class FirstHandler : IFirst<Alpha>;
+
+[Inject]
+public sealed class SecondHandler : ISecond<Alpha>;
+
+[Inject, Self]
+public sealed class Consumer(IMap<IKey, IBase> map);
+}
+""";
+
+        var (runResult, _) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        var diagnostic = runResult.Results[0].Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Id.ShouldBe("FG005");
+        diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().ShouldContain("Cannot infer which generic service family");
+    }
+
+    [Test]
+    public void GenericServiceMapsIgnoreAmbiguityInUnselectedConstructors()
+    {
+        const string source = """
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IKey;
+public interface IBase;
+public interface IFirst<T> : IBase where T : IKey;
+public interface ISecond<T> : IBase where T : IKey;
+public sealed class Alpha : IKey;
+
+[Inject]
+public sealed class FirstHandler : IFirst<Alpha>;
+
+[Inject]
+public sealed class SecondHandler : ISecond<Alpha>;
+
+[Inject, Self]
+public sealed class Consumer
+{
+    public Consumer(IMap<IKey, IBase> map) { }
+    public Consumer() { }
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+    }
+
+    [Test]
+    public void GenericServiceMapsSupportStaticResolutionInheritedFamiliesAndBooleanGates()
+    {
+        var assemblyName = "GenericMapStatic" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+
+namespace {{assemblyName}}
+{
+public interface IKey;
+public interface IBase;
+public interface IHandlerBase<T> : IBase where T : IKey;
+public interface IHandler<T> : IHandlerBase<T> where T : IKey;
+public sealed class Alpha : IKey;
+public sealed class Beta : IKey;
+
+[Inject, InheritInterfaces]
+public sealed class AlphaHandler : IHandler<Alpha>;
+
+[Inject, Boolean("betaEnabled")]
+public sealed class BetaHandler : IHandler<Beta>;
+
+[Inject, Self]
+public sealed class Consumer(IMap<IKey, object> map)
+{
+    public IMap<IKey, object> Map { get; } = map;
+}
+
+public static class Probe
+{
+    public static string Static(bool betaEnabled) => Describe(Consumer.Resolve(betaEnabled).Map);
+
+    public static string Container(bool betaEnabled) => Describe(new DependencyInjectionContainer(betaEnabled).Resolve<Consumer>().Map);
+
+    private static string Describe(IMap<IKey, object> map) =>
+        string.Join(",", Name(map.GetOrDefault(new Alpha())), Name(map.GetOrDefault(new Beta())), Name(map.GetOrDefault<Beta>()));
+
+    private static string Name(object? value) => value?.GetType().Name ?? "null";
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        foreach (var path in new[] { "Static", "Container" })
+        {
+            probe.GetMethod(path)!.Invoke(null, [false]).ShouldBe("AlphaHandler,null,null", path);
+            probe.GetMethod(path)!.Invoke(null, [true]).ShouldBe("AlphaHandler,BetaHandler,BetaHandler", path);
+        }
+    }
+
+    [Test]
+    public void GenericServiceMapsFallBackAcrossChainedContainers()
+    {
+        var hostAssemblyName = "GenericMapHost" + Guid.NewGuid().ToString("N");
+        var pluginAssemblyName = "GenericMapPlugin" + Guid.NewGuid().ToString("N");
+        var hostSource = $$"""
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace {{hostAssemblyName}}
+{
+public interface IKey;
+public interface IBase;
+public interface IHandler<T> : IBase where T : IKey;
+public sealed class Alpha : IKey;
+public sealed class Beta : IKey;
+public sealed class Gamma : IKey;
+
+[Inject]
+public sealed class AlphaHandler : IHandler<Alpha>;
+
+[Inject, Self]
+public sealed class HostConsumer(IMap<IKey, IBase> map)
+{
+    public IMap<IKey, IBase> Map { get; } = map;
+}
+}
+""";
+        var pluginSource = $$"""
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+using {{hostAssemblyName}};
+
+namespace {{pluginAssemblyName}}
+{
+[Inject]
+public sealed class BetaHandler : IHandler<Beta>;
+
+[Inject, Self]
+public sealed class PluginConsumer(IMap<IKey, IBase> map)
+{
+    public IMap<IKey, IBase> Map { get; } = map;
+}
+
+public static class Probe
+{
+    public static string Describe()
+    {
+        var host = new {{hostAssemblyName}}.Generated.DependencyInjectionContainer();
+        var plugin = new {{pluginAssemblyName}}.Generated.DependencyInjectionContainer(host);
+        var hostMap = host.Resolve<HostConsumer>().Map;
+        var pluginMap = plugin.Resolve<PluginConsumer>().Map;
+        return string.Join(",",
+            Name(hostMap.GetOrDefault(new Beta())),
+            Name(hostMap.GetOrDefault<Beta>()),
+            Name(hostMap.GetOrDefault(new Gamma())),
+            Name(pluginMap.GetOrDefault(new Alpha())),
+            Name(pluginMap.GetOrDefault<Gamma>()));
+    }
+
+    private static string Name(object? value) => value?.GetType().Name ?? "null";
+}
+}
+""";
+
+        var (hostRun, hostOutput) = RunGenerator(CreateCompilation(hostAssemblyName, hostSource));
+        hostRun.Results[0].Diagnostics.ShouldBeEmpty();
+        var (hostReference, hostImage) = EmitReference((CSharpCompilation) hostOutput);
+        var (pluginRun, pluginOutput) = RunGenerator(CreateCompilation(pluginAssemblyName, pluginSource, hostReference));
+        pluginRun.Results[0].Diagnostics.ShouldBeEmpty();
+        pluginOutput.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var context = new System.Runtime.Loader.AssemblyLoadContext(pluginAssemblyName, isCollectible: true);
+        try
+        {
+            var hostAssembly = context.LoadFromStream(new MemoryStream(hostImage));
+            context.Resolving += (_, name) => name.Name == hostAssemblyName ? hostAssembly : null;
+            var pluginAssembly = context.LoadFromStream(new MemoryStream(EmitAssembly(pluginOutput)));
+
+            pluginAssembly.GetType($"{pluginAssemblyName}.Probe")!.GetMethod("Describe")!.Invoke(null, null)
+                .ShouldBe("BetaHandler,BetaHandler,null,AlphaHandler,null");
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [Test]
+    public void ExplicitMapRegistrationTakesPrecedenceOverInference()
+    {
+        const string source = """
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IKey;
+public interface IBase;
+public interface IFirst<T> : IBase where T : IKey;
+public interface ISecond<T> : IBase where T : IKey;
+public sealed class Alpha : IKey;
+
+[Inject]
+public sealed class FirstHandler : IFirst<Alpha>;
+
+[Inject]
+public sealed class SecondHandler : ISecond<Alpha>;
+
+[Inject, Self]
+public sealed class ExplicitMap : IMap<IKey, IBase>
+{
+    public IBase Get(IKey key) => new FirstHandler();
+    public IBase? GetOrDefault(IKey key) => new FirstHandler();
+    public IBase Get<T>() where T : IKey => new FirstHandler();
+    public IBase? GetOrDefault<T>() where T : IKey => new FirstHandler();
+}
+
+[Inject, Self]
+public sealed class Consumer(IMap<IKey, IBase> map);
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+    }
+
+    [Test]
     public void UnregisteredTypedLoggersRemainDistinctExternalConstructorDependencies()
     {
         const string source = """

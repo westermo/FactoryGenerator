@@ -9,7 +9,12 @@ namespace FactoryGenerator
     public static class Injection
     {
         public static InjectionData? Create(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token)
+            => Create(symbol, attributes, token, out _);
+
+        /// <param name="services">The service types the injection is registered as; empty when no injection is created.</param>
+        internal static InjectionData? Create(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token, out ImmutableArray<INamedTypeSymbol> services)
         {
+            services = ImmutableArray<INamedTypeSymbol>.Empty;
             INamedTypeSymbol? namedTypeSymbol = null;
             LambdaData? lambdaData = null;
 
@@ -137,6 +142,7 @@ namespace FactoryGenerator
                     .ToImmutableArray()
                 : ImmutableArray<ConstructorData>.Empty;
 
+            services = interfaces;
             return new InjectionData(
                 typeFullName: namedTypeSymbol.ToString()!,
                 typeMemberName: typeMemberName,

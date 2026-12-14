@@ -141,8 +141,8 @@ namespace FactoryGenerator
                 {
                     var typeAttributes = type.GetAttributes().Concat(type.AllInterfaces.SelectMany(i => i.GetAttributes()))
                                              .ToImmutableArray();
-                    var info = Injection.Create(type, typeAttributes, token);
-                    if (info is not null) yield return new DiscoveredInjection(type, info);
+                    var info = Injection.Create(type, typeAttributes, token, out var services);
+                    if (info is not null) yield return new DiscoveredInjection(type, info, services);
                 }
 
                 // Single pass over the member list instead of two separate GetMembers().OfType<>().Where()
@@ -181,12 +181,12 @@ namespace FactoryGenerator
                         // ExpandGenericFactories rather than registered as-is.
                         if (Injection.IsOpenGenericMethod(method))
                         {
-                            yield return new DiscoveredInjection(method, null);
+                            yield return new DiscoveredInjection(method, null, ImmutableArray<INamedTypeSymbol>.Empty);
                             continue;
                         }
 
-                        var info = Injection.Create(method, attributes, token);
-                        if (info is not null) yield return new DiscoveredInjection(method, info);
+                        var info = Injection.Create(method, attributes, token, out var services);
+                        if (info is not null) yield return new DiscoveredInjection(method, info, services);
                     }
                 }
 
@@ -194,8 +194,8 @@ namespace FactoryGenerator
                 {
                     foreach (var (property, attributes) in propertyMatches)
                     {
-                        var info = Injection.Create(property, attributes, token);
-                        if (info is not null) yield return new DiscoveredInjection(property, info);
+                        var info = Injection.Create(property, attributes, token, out var services);
+                        if (info is not null) yield return new DiscoveredInjection(property, info, services);
                     }
                 }
             }

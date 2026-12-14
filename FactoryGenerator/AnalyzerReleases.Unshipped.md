@@ -9,3 +9,4 @@ FG001 | FactoryGenerator | Error | Missing [Inject]ed source for an injected mem
 FG002 | FactoryGenerator | Error | No usable construction method
 FG003 | FactoryGenerator | Error | Cyclic dependency detected
 FG004 | FactoryGenerator | Error | Multiple externally provided values of the same type
+FG005 | FactoryGenerator | Error | Ambiguous generic service map
