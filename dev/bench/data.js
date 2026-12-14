@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1793975293595,
+  "lastUpdate": 1797245869355,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -1614,6 +1614,132 @@ window.BENCHMARK_DATA = {
             "value": 98.50278118077446,
             "unit": "ns",
             "range": "± 1.968380406533961"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "37ab51e008e60ea50a56ad7ee398b42f0c2ab9d6",
+          "message": "Add generated IMap<TKey, TResult> generic service maps (#33)\n\nInjecting IMap<TKey, TResult> makes the generator infer the generic service family (e.g. IHandler<T>) from registered closed services and emit an exact-type switch, avoiding runtime Type dictionaries. Maps are cached per container/scope, supported by static extensions, honor [Boolean] gates, and fall back across chained generated containers. Ambiguous families report FG005 only when a selected constructor needs the map.",
+          "timestamp": "2026-12-14T11:46:50+01:00",
+          "tree_id": "232cbed46c8afec0b700dd12d7b3c13d87a744f8",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/37ab51e008e60ea50a56ad7ee398b42f0c2ab9d6"
+        },
+        "date": 1797245868391,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 79.80691089800426,
+            "unit": "ns",
+            "range": "± 0.2972087420282463"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 7.897703394293785,
+            "unit": "ns",
+            "range": "± 0.00825039253611921"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 9.347924320743633,
+            "unit": "ns",
+            "range": "± 0.02171408445758263"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 10.735448786616326,
+            "unit": "ns",
+            "range": "± 0.16912401887280223"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 20.069603917690422,
+            "unit": "ns",
+            "range": "± 0.04605444231895353"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 4849.072609965006,
+            "unit": "ns",
+            "range": "± 82.48992911089732"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 5091.274139404297,
+            "unit": "ns",
+            "range": "± 66.68934485959771"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 5759.152109985352,
+            "unit": "ns",
+            "range": "± 226.6680550431621"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 21.760597037417547,
+            "unit": "ns",
+            "range": "± 0.03138531899607434"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 23.890335468309267,
+            "unit": "ns",
+            "range": "± 0.053564829858898245"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingleton",
+            "value": 8.35584405596767,
+            "unit": "ns",
+            "range": "± 0.07822480845408934"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingletonNullContainer",
+            "value": 12.419942170381546,
+            "unit": "ns",
+            "range": "± 0.12357863571018152"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveTransient",
+            "value": 12.083733751376469,
+            "unit": "ns",
+            "range": "± 0.22310942053900915"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChain",
+            "value": 82.84154008967536,
+            "unit": "ns",
+            "range": "± 0.46035172179266404"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChainNullContainer",
+            "value": 83.70871071304593,
+            "unit": "ns",
+            "range": "± 0.1958842712389524"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollection",
+            "value": 80.36511390606562,
+            "unit": "ns",
+            "range": "± 0.7631275395379826"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollectionNullContainer",
+            "value": 82.61625111897787,
+            "unit": "ns",
+            "range": "± 0.7480225864081075"
           }
         ]
       }
