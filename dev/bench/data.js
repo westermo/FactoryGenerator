@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797249795141,
+  "lastUpdate": 1797250958111,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -1866,6 +1866,132 @@ window.BENCHMARK_DATA = {
             "value": 80.86161189419883,
             "unit": "ns",
             "range": "± 1.3841831147351469"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bfa5fbe43470add348282facdf68486a6b360792",
+          "message": "Avoid CS8600 in generated IMap null checks (#35)\n\n`(object)key is null` warns under the generated files' `#nullable enable`,\nwhich breaks consumers that treat warnings as errors.",
+          "timestamp": "2026-12-14T13:11:00+01:00",
+          "tree_id": "d6c0662cb97e9dc8c3241ef36f096e352e1e1f87",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/bfa5fbe43470add348282facdf68486a6b360792"
+        },
+        "date": 1797250957150,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 90.04535693781716,
+            "unit": "ns",
+            "range": "± 1.152239697501952"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 7.707269952942927,
+            "unit": "ns",
+            "range": "± 0.01842322069237663"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 9.80847463126366,
+            "unit": "ns",
+            "range": "± 0.009581305387498473"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 9.951764756097244,
+            "unit": "ns",
+            "range": "± 0.015563340660328518"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 14.95780804867928,
+            "unit": "ns",
+            "range": "± 0.01382627880122488"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 5281.929841105143,
+            "unit": "ns",
+            "range": "± 77.14737757484785"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 5561.7883026123045,
+            "unit": "ns",
+            "range": "± 264.38423574444164"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 6197.807197025844,
+            "unit": "ns",
+            "range": "± 106.54308634347828"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 23.102975534896057,
+            "unit": "ns",
+            "range": "± 0.017636027237628527"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 19.46128375530243,
+            "unit": "ns",
+            "range": "± 0.09216007371342896"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingleton",
+            "value": 8.576004375020663,
+            "unit": "ns",
+            "range": "± 0.11437642054057391"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingletonNullContainer",
+            "value": 12.727624043822289,
+            "unit": "ns",
+            "range": "± 0.1421121619443316"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveTransient",
+            "value": 12.776169396936893,
+            "unit": "ns",
+            "range": "± 0.1310147917141962"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChain",
+            "value": 82.44505647023519,
+            "unit": "ns",
+            "range": "± 1.410712202991961"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChainNullContainer",
+            "value": 83.59933366775513,
+            "unit": "ns",
+            "range": "± 0.6600637241350826"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollection",
+            "value": 80.4843383193016,
+            "unit": "ns",
+            "range": "± 1.1595721268202834"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollectionNullContainer",
+            "value": 89.28194278478622,
+            "unit": "ns",
+            "range": "± 1.0049665022269538"
           }
         ]
       }
