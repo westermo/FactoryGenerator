@@ -54,6 +54,9 @@ namespace FactoryGenerator.Containerless
         /// <summary>Runtime boolean keys, in discovery order, with their parameter identifiers.</summary>
         public List<(string Key, string Identifier)> Booleans { get; } = new();
 
+        /// <summary>Boolean keys that are build-time feature switches, with their property identifiers.</summary>
+        public List<(string Key, string Identifier)> FeatureSwitches { get; } = new();
+
         /// <summary>Externally supplied values, sorted by type, with their parameter identifiers.</summary>
         public List<(ParameterData Parameter, string Identifier)> Externals { get; } = new();
 
@@ -88,7 +91,8 @@ namespace FactoryGenerator.Containerless
                                  .Where(m_keys.Contains)
                                  .ToList();
             m_booleanIdentifiers = BuildBooleanParameterIdentifiers(keys, reserved.Concat(m_externalIdentifiers.Values));
-            Booleans.AddRange(keys.Select(key => (key, m_booleanIdentifiers[key])));
+            Booleans.AddRange(keys.Where(key => !m_analysis.FeatureSwitches.Contains(key)).Select(key => (key, m_booleanIdentifiers[key])));
+            FeatureSwitches.AddRange(keys.Where(m_analysis.FeatureSwitches.Contains).Select(key => (key, m_booleanIdentifiers[key])));
         }
 
         /// <summary>
@@ -125,7 +129,7 @@ namespace FactoryGenerator.Containerless
             {
                 var expression = fallbackNode is null ? BuildMissingImplementationExpression(serviceFullName) : fallbackNode.Reference;
                 for (var i = branches.Count - 1; i >= 0; i--)
-                    expression = $"{m_booleanIdentifiers[branches[i].Key]} ? ({serviceFullName}){branches[i].Node.Reference} : {expression}";
+                    expression = $"{KeyExpression(branches[i].Key)} ? ({serviceFullName}){branches[i].Node.Reference} : {expression}";
 
                 if (overrideLocal is null)
                     return expression;
@@ -298,7 +302,7 @@ namespace FactoryGenerator.Containerless
                 UsesGather = true;
                 var items = elements.Select(element => element.Key is null
                     ? element.Node.Reference
-                    : $"{m_booleanIdentifiers[element.Key]} ? {element.Node.Reference} : null");
+                    : $"{KeyExpression(element.Key)} ? {element.Node.Reference} : null");
                 return $"Gather<{elementType}>([{string.Join(", ", items)}])";
             };
 
@@ -311,6 +315,13 @@ namespace FactoryGenerator.Containerless
                 _ => collection.Reference
             };
         }
+
+        /// <summary>The value of a boolean key: a <c>Resolve</c> parameter, or a property reading its feature switch.</summary>
+        private string KeyExpression(string key) =>
+            (m_analysis.FeatureSwitches.Contains(key) ? SwitchesClass + "." : string.Empty) + m_booleanIdentifiers[key];
+
+        /// <summary>The root's nested class that declares the feature-switch properties.</summary>
+        public const string SwitchesClass = "Switches";
 
         private static string? TryUnwrap(string typeName, string prefix) =>
             typeName.StartsWith(prefix, StringComparison.Ordinal) && typeName.EndsWith(">", StringComparison.Ordinal)

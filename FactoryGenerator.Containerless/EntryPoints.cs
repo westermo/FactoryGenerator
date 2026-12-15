@@ -96,7 +96,7 @@ namespace FactoryGenerator.Containerless
                 return Invalid($"Entry point {type} cannot be implemented by a forwarding root because it declares the static abstract member {staticMember}.");
 
             var @namespace = service.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : null;
-            var reserved = new HashSet<string>(StringComparer.Ordinal) { rootName, "Value", "m_value", "m_disposed", "Dispose", "DisposeAsync", "Resolve", "Equals", "GetHashCode", "ToString", "GetType" };
+            var reserved = new HashSet<string>(StringComparer.Ordinal) { rootName, "Value", "Overrides", "Switches", "m_value", "m_disposed", "Dispose", "DisposeAsync", "Resolve", "Equals", "GetHashCode", "ToString", "GetType" };
             return new EntryPointData(type.ToString()!, qualifiedName, @namespace, rootName, IsEffectivelyPublic(service),
                                       RenderForwarders(service, reserved), error: null);
 

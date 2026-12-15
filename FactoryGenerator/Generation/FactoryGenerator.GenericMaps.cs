@@ -102,7 +102,7 @@ public partial class {ClassName}
 
             return WhenAvailable(
                 possibilities,
-                key => "container." + booleanIdentifiers[key],
+                key => (analysis.FeatureSwitches.Contains(key) ? ClassName + "." : "container.") + booleanIdentifiers[key],
                 $"container.{analysis.InterfaceMemberNames[entry.ServiceTypeFullName]}()");
         }
 

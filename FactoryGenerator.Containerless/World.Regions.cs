@@ -30,7 +30,7 @@ namespace FactoryGenerator.Containerless
 
         public string RenderCondition(Condition condition) =>
             condition.Render((atom, value) => atom.StartsWith(KeyAtomPrefix, StringComparison.Ordinal)
-                ? (value ? "" : "!") + m_booleanIdentifiers[atom.Substring(KeyAtomPrefix.Length)]
+                ? (value ? "" : "!") + KeyExpression(atom.Substring(KeyAtomPrefix.Length))
                 : m_overrideLocals[atom.Substring(OverrideAtomPrefix.Length)] + (value ? " is not null" : " is null"));
 
         /// <summary>

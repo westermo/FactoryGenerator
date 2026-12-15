@@ -116,6 +116,19 @@ namespace FactoryGenerator
             return SyntaxFacts.IsValidIdentifier(candidate) ? candidate : prefix.TrimEnd('_');
         }
 
+        /// <summary>
+        /// A static property reading the feature switch <paramref name="key"/>. Its <c>FeatureSwitchDefinition</c> lets
+        /// the trimmer substitute a value fixed at build time and remove the code that value disables.
+        /// </summary>
+        internal static string RenderFeatureSwitch(string key, string identifier, string accessibility, string indent)
+        {
+            var literal = SymbolDisplay.FormatLiteral(key, quote: true);
+            return $@"#if NET9_0_OR_GREATER
+{indent}[global::System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition({literal})]
+#endif
+{indent}{accessibility} static bool {identifier} => global::System.AppContext.TryGetSwitch({literal}, out var enabled) && enabled;";
+        }
+
         internal static string BuildMissingImplementationExpression(string typeFullName)
         {
             return $"throw new global::System.InvalidOperationException(\"Cannot resolve {typeFullName} without a matching implementation\")";

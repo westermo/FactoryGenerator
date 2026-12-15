@@ -143,6 +143,15 @@ namespace FactoryGenerator.Containerless
         }
 ");
 
+            if (world.FeatureSwitches.Count > 0)
+                builder.Append($@"
+        /// <summary>The build-time feature switches this world's implementations depend on.</summary>
+        private static class {World.SwitchesClass}
+        {{
+{string.Join("\r\n", world.FeatureSwitches.Select(featureSwitch => GeneratorCore.RenderFeatureSwitch(featureSwitch.Key, featureSwitch.Identifier, "public", "            ")))}
+        }}
+");
+
             if (world.UsesGather)
                 builder.Append(@"
         private static T[] Gather<T>(global::System.ReadOnlySpan<T?> items) where T : class

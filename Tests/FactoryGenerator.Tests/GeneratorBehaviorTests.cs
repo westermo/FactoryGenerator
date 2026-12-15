@@ -1398,6 +1398,51 @@ public sealed class Service
     }
 
     [Test]
+    public void FeatureSwitchKeysAreReadFromAppContextInsteadOfConstructorParameters()
+    {
+        const string source = """
+                              using FactoryGenerator.Attributes;
+
+                              [assembly: FeatureSwitch("GeneratorBehaviorTests.UseDisk")]
+
+                              namespace Sample
+                              {
+                              public interface IStore
+                              {
+                              }
+
+                              [Inject]
+                              public class MemoryStore : IStore
+                              {
+                              }
+
+                              [Inject, Boolean("GeneratorBehaviorTests.UseDisk")]
+                              public class DiskStore : IStore
+                              {
+                              }
+                              }
+                              """;
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
+        var containerType = assembly.GetType("GeneratorBehaviorTests.Generated.DependencyInjectionContainer")!;
+        var storeType = assembly.GetType("Sample.IStore")!;
+        containerType.GetConstructor(Type.EmptyTypes).ShouldNotBeNull();
+
+        AppContext.SetSwitch("GeneratorBehaviorTests.UseDisk", true);
+        using (var container = (IContainer)Activator.CreateInstance(containerType)!)
+        {
+            container.Resolve(storeType).GetType().Name.ShouldBe("DiskStore");
+            container.GetBoolean("GeneratorBehaviorTests.UseDisk").ShouldBeTrue();
+        }
+
+        AppContext.SetSwitch("GeneratorBehaviorTests.UseDisk", false);
+        using (var container = (IContainer)Activator.CreateInstance(containerType)!)
+            container.Resolve(storeType).GetType().Name.ShouldBe("MemoryStore");
+    }
+
+    [Test]
     public void GeneratorDoesNotRegenerateForUnrelatedEdits()
     {
         const string source = """

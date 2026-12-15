@@ -463,6 +463,63 @@ public class ContainerlessGeneratorTests
     }
 
     [Test]
+    public void FeatureSwitchKeysAreReadFromAppContextInsteadOfResolveParameters()
+    {
+        const string source = """
+            using System;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+            [assembly: FeatureSwitch("Containerless.Tests.UseDisk")]
+
+            namespace Sample;
+
+            public interface IApp
+            {
+                string Name { get; }
+            }
+
+            public interface IStore
+            {
+                string Name { get; }
+            }
+
+            [Inject]
+            public sealed class MemoryStore : IStore
+            {
+                public string Name => "Memory";
+            }
+
+            [Inject, Boolean("Containerless.Tests.UseDisk")]
+            public sealed class DiskStore : IStore
+            {
+                public string Name => "Disk";
+            }
+
+            [Inject]
+            public sealed class App(IStore store) : IApp
+            {
+                public string Name => store.Name;
+            }
+
+            public static class Probe
+            {
+                public static string Run(bool useDisk)
+                {
+                    AppContext.SetSwitch("Containerless.Tests.UseDisk", useDisk);
+                    using var root = IApp.Resolve();
+                    return root.Name;
+                }
+            }
+            """;
+
+        Harness.GeneratedSource(source).ShouldContain("""FeatureSwitchDefinition("Containerless.Tests.UseDisk")""");
+        var assembly = Harness.Load(source);
+        assembly.Probe(false).ShouldBe("Memory");
+        assembly.Probe(true).ShouldBe("Disk");
+    }
+
+    [Test]
     public void MembersClashingWithTheRootAreImplementedExplicitly()
     {
         var assembly = Harness.Load("""

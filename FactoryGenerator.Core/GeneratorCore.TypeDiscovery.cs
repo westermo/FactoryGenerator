@@ -21,27 +21,35 @@ namespace FactoryGenerator
 
         internal const string AttributesNamespace = "FactoryGenerator.Attributes";
 
+        internal const string FeatureSwitchAttributeName = "FeatureSwitchAttribute";
+
         /// <summary>
         /// The fully symbol-free result of scanning a <see cref="Compilation"/>: the discovered injections
-        /// (in discovery order), the requested maps, the compiling assembly's name, and each injection
-        /// assembly's reference-graph distance from it. Because it is value-equatable, Roslyn can cache
+        /// (in discovery order), the requested maps, the feature-switch keys, the compiling assembly's name, and
+        /// each injection assembly's reference-graph distance from it. Because it is value-equatable, Roslyn can cache
         /// every downstream stage whenever an edit doesn't change it.
         /// </summary>
         internal sealed class InjectionScanResult : IEquatable<InjectionScanResult>
         {
             public InjectionScanResult(ImmutableArray<InjectionData> rawInjections,
                                        ImmutableArray<MapData> maps,
+                                       ImmutableArray<string> featureSwitches,
                                        string assemblyName,
                                        ImmutableArray<KeyValuePair<string, int>> assemblyDistances)
             {
                 RawInjections = rawInjections;
                 Maps = maps;
+                FeatureSwitches = featureSwitches;
                 AssemblyName = assemblyName;
                 AssemblyDistances = assemblyDistances;
             }
 
             public ImmutableArray<InjectionData> RawInjections { get; }
             public ImmutableArray<MapData> Maps { get; }
+
+            /// <summary>The <c>[Boolean]</c> keys declared <c>[assembly: FeatureSwitch]</c>, sorted.</summary>
+            public ImmutableArray<string> FeatureSwitches { get; }
+
             public string AssemblyName { get; }
 
             /// <summary>Assembly name → reference distance from the compiling assembly, sorted by name.</summary>
@@ -54,6 +62,7 @@ namespace FactoryGenerator
                 return AssemblyName == other.AssemblyName
                     && RawInjections.SequenceEqual(other.RawInjections)
                     && Maps.SequenceEqual(other.Maps)
+                    && FeatureSwitches.SequenceEqual(other.FeatureSwitches)
                     && AssemblyDistances.SequenceEqual(other.AssemblyDistances);
             }
 
@@ -78,6 +87,15 @@ namespace FactoryGenerator
             var discovered = ExpandGenericFactories(FindInjections(candidates, token).ToList(), compilation, token);
             var maps = DiscoverMaps(discovered, compilation, token);
             var rawInjections = discovered.Select(injection => injection.Data!).ToImmutableArray();
+            var featureSwitches = (relevantAssemblies.IsEmpty ? ImmutableArray.Create(compilation.Assembly) : relevantAssemblies)
+                .SelectMany(assembly => assembly.GetAttributes())
+                .Where(attribute => attribute.AttributeClass is { Name: FeatureSwitchAttributeName } attributeClass
+                                    && attributeClass.ContainingNamespace?.ToDisplayString() == AttributesNamespace)
+                .Select(attribute => attribute.ConstructorArguments.FirstOrDefault().Value as string)
+                .OfType<string>()
+                .Distinct()
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToImmutableArray();
             token.ThrowIfCancellationRequested();
 
             var injectionAssemblies = new HashSet<string>(rawInjections.Select(injection => injection.AssemblyName), StringComparer.Ordinal);
@@ -85,7 +103,7 @@ namespace FactoryGenerator
                 .Where(pair => injectionAssemblies.Contains(pair.Key))
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .ToImmutableArray();
-            return new InjectionScanResult(rawInjections, maps, compilation.Assembly.Name, injectionDistances);
+            return new InjectionScanResult(rawInjections, maps, featureSwitches, compilation.Assembly.Name, injectionDistances);
         }
 
         /// <summary>

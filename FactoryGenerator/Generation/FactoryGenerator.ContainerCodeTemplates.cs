@@ -301,7 +301,9 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                                 "baseContainer"
                                                             });
             var booleanIdentifiers = BuildBooleanParameterIdentifiers(booleanKeys, booleanReservedNames);
-            var booleanParameters = booleanKeys.Select(key => (Key: key, Identifier: booleanIdentifiers[key])).ToList();
+            // Feature switches are read from AppContext rather than passed in, so they are not constructor parameters.
+            var booleanParameters = booleanKeys.Where(key => !analysis.FeatureSwitches.Contains(key)).Select(key => (Key: key, Identifier: booleanIdentifiers[key])).ToList();
+            var featureSwitches = booleanKeys.Where(analysis.FeatureSwitches.Contains).Select(key => (Key: key, Identifier: booleanIdentifiers[key])).ToList();
 
             foreach (var pair in interfaceInjectors)
             {
@@ -344,7 +346,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
             var constructorPairs = externalParameters.Select(parameter => (TypeName: parameter.TypeFullName, Expression: parameter.Name)).ToList();
 
             context.AddSource($"FactoryGenerator.{ClassName}/Constructor.g.cs",
-                              Constructor(usingStatements, arguments, externalParameters, booleanParameters,
+                              Constructor(usingStatements, arguments, externalParameters, booleanParameters, featureSwitches,
                                           interfacePairs, localizedPairs.Concat(enumerablePairs).Concat(constructorPairs).ToList(), localCollectionPairs));
             context.AddSource($"FactoryGenerator.{ClassName}/Declarations.g.cs", PartialClass(usingStatements, declarations.Values));
             context.AddSource($"FactoryGenerator.{ClassName}/Maps.g.cs", RenderContainerMaps(usingStatements, analysis, booleanIdentifiers));
@@ -430,6 +432,7 @@ public partial class {ClassName}
                                           List<(string Type, string Name)> arguments,
                                           List<ParameterData> externalParameters,
                                           IReadOnlyList<(string Key, string Identifier)> booleans,
+                                          IReadOnlyList<(string Key, string Identifier)> featureSwitches,
                                           List<(string TypeName, string Expression)> memberPairs,
                                           List<(string TypeName, string Expression)> factoryPairs,
                                           List<(string TypeName, string Expression)> localCollectionPairs)
@@ -438,7 +441,9 @@ public partial class {ClassName}
             var fields = string.Join("\n\t", arguments.Select(argument => $"internal {argument.Type} {argument.Name};"));
             var assignments = string.Join("\n\t\t", arguments.Select(argument => $"this.{argument.Name} = {argument.Name};"));
             var assignmentsFromBase = string.Join("\n\t\t", externalParameters.Select(parameter => $"this.{parameter.Name} = Base.Resolve<{parameter.TypeFullName}>();"));
-            var booleanDictionaryEntries = string.Join("\n", booleans.Select(boolean => $"\t\t{{ \"{boolean.Key}\", {boolean.Identifier} }},"));
+            var booleanDictionaryEntries = string.Join("\n", booleans.Concat(featureSwitches).Select(boolean => $"\t\t{{ \"{boolean.Key}\", {boolean.Identifier} }},"));
+            var featureSwitchesFromAppContext = string.Concat(featureSwitches.Select(featureSwitch => $"\n\t\tm_booleans[\"{featureSwitch.Key}\"] = {featureSwitch.Identifier};"));
+            var featureSwitchProperties = string.Concat(featureSwitches.Select(featureSwitch => "\n" + RenderFeatureSwitch(featureSwitch.Key, featureSwitch.Identifier, "internal", "    ") + "\n"));
             var booleanFieldsFromBase = string.Join("\n", booleans.Select(boolean => $"\t this.{boolean.Identifier} = Base.GetBoolean(\"{boolean.Key}\");"));
 
             var scopeArgumentValues = new List<string> {"m_singletonOwner", "baseContainer"};
@@ -456,12 +461,12 @@ public partial class {ClassName}
         m_singletonOwner = this;
         {assignments}
 
-        m_booleans = new({booleans.Count}) {{
+        m_booleans = new({booleans.Count + featureSwitches.Count}) {{
 {booleanDictionaryEntries}
         }};
         InitializeLookup();
     }}
-
+{featureSwitchProperties}
     /// <summary>
     /// Cross-assembly composition constructor: chains this assembly's own container on top of
     /// another (possibly different assembly's) <see cref=""IContainer""/> via <see cref=""Base""/>,
@@ -481,7 +486,7 @@ public partial class {ClassName}
         foreach(var (key, value) in Base.GetBooleans())
         {{
             m_booleans[key] = value;
-        }}
+        }}{featureSwitchesFromAppContext}
         InitializeLookup();
     }}
 
@@ -501,7 +506,7 @@ public partial class {ClassName}
         }}
         {assignments}
 
-        m_booleans = new({booleans.Count}) {{
+        m_booleans = new({booleans.Count + featureSwitches.Count}) {{
 {booleanDictionaryEntries}
         }};
         InitializeLookup();
