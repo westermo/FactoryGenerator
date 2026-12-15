@@ -6,14 +6,14 @@ using System.Threading;
 
 namespace FactoryGenerator
 {
-    public partial class FactoryGenerator
+    internal static partial class GeneratorCore
     {
         /// <summary>
         /// The analysis step shared by both code generators: injections ordered by assembly priority and
         /// distance, indexed by the interfaces they satisfy. Everything here is a pure function of the
         /// <see cref="InjectionScanResult"/>, so equality is defined by it alone.
         /// </summary>
-        private sealed class InjectionAnalysis : IEquatable<InjectionAnalysis>
+        internal sealed class InjectionAnalysis : IEquatable<InjectionAnalysis>
         {
             private readonly InjectionScanResult m_source;
 

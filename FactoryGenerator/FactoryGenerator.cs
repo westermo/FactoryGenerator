@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using static FactoryGenerator.GeneratorCore;
 
 namespace FactoryGenerator
 {

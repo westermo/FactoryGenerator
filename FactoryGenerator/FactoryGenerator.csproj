@@ -37,6 +37,9 @@
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="4.8.0" PrivateAssets="all"/>
     </ItemGroup>
     <ItemGroup>
+        <Compile Include="..\FactoryGenerator.Core\**\*.cs" LinkBase="Core"/>
+    </ItemGroup>
+    <ItemGroup>
         <AdditionalFiles Include="AnalyzerReleases.Shipped.md"/>
         <AdditionalFiles Include="AnalyzerReleases.Unshipped.md"/>
     </ItemGroup>

@@ -11,15 +11,15 @@ namespace FactoryGenerator
     /// The scan step: the only pipeline stage that touches the <see cref="Compilation"/>. It discovers
     /// injections and reduces them to plain, equatable data (see <see cref="InjectionScanResult"/>).
     /// </summary>
-    public partial class FactoryGenerator
+    internal static partial class GeneratorCore
     {
         /// <summary>
         /// The assembly that declares the marker attributes. Applying any of them requires the containing
         /// assembly to (transitively) reference it, which lets the scan skip every other assembly.
         /// </summary>
-        private const string AttributesAssemblyName = "FactoryGenerator.Attributes";
+        internal const string AttributesAssemblyName = "FactoryGenerator.Attributes";
 
-        private const string AttributesNamespace = "FactoryGenerator.Attributes";
+        internal const string AttributesNamespace = "FactoryGenerator.Attributes";
 
         /// <summary>
         /// The fully symbol-free result of scanning a <see cref="Compilation"/>: the discovered injections
@@ -27,7 +27,7 @@ namespace FactoryGenerator
         /// assembly's reference-graph distance from it. Because it is value-equatable, Roslyn can cache
         /// every downstream stage whenever an edit doesn't change it.
         /// </summary>
-        private sealed class InjectionScanResult : IEquatable<InjectionScanResult>
+        internal sealed class InjectionScanResult : IEquatable<InjectionScanResult>
         {
             public InjectionScanResult(ImmutableArray<InjectionData> rawInjections,
                                        ImmutableArray<MapData> maps,
@@ -68,7 +68,7 @@ namespace FactoryGenerator
             }
         }
 
-        private static InjectionScanResult ScanCompilation(Compilation compilation, CancellationToken token)
+        internal static InjectionScanResult ScanCompilation(Compilation compilation, CancellationToken token)
         {
             var (relevantAssemblies, distances) = AnalyzeReferenceGraph(compilation, token);
             var candidates = relevantAssemblies.IsEmpty
@@ -95,7 +95,7 @@ namespace FactoryGenerator
         /// references the whole BCL, so scanning only the relevant assemblies avoids tens of thousands of types.
         /// The relevant set is empty when the attributes assembly isn't referenced, signalling a full scan.
         /// </summary>
-        private static (ImmutableArray<IAssemblySymbol> RelevantAssemblies, Dictionary<string, int> Distances) AnalyzeReferenceGraph(
+        internal static (ImmutableArray<IAssemblySymbol> RelevantAssemblies, Dictionary<string, int> Distances) AnalyzeReferenceGraph(
             Compilation compilation, CancellationToken token)
         {
             var references = new Dictionary<IAssemblySymbol, IAssemblySymbol[]>(SymbolEqualityComparer.Default);
@@ -141,7 +141,7 @@ namespace FactoryGenerator
         /// Yields every injection declared by <paramref name="types"/>: injected types first, then their injected
         /// methods, then properties. This order is observable — positional boolean constructor parameters follow it.
         /// </summary>
-        private static IEnumerable<DiscoveredInjection> FindInjections(IEnumerable<INamedTypeSymbol> types, CancellationToken token)
+        internal static IEnumerable<DiscoveredInjection> FindInjections(IEnumerable<INamedTypeSymbol> types, CancellationToken token)
         {
             foreach (var type in types)
             {
@@ -175,22 +175,22 @@ namespace FactoryGenerator
             }
         }
 
-        private static DiscoveredInjection? Discover(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token)
+        internal static DiscoveredInjection? Discover(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token)
         {
             var data = Injection.Create(symbol, attributes, token, out var services);
             return data is null ? null : new DiscoveredInjection(symbol, data, services);
         }
 
-        private static bool TryGetInjectionAttributes(ISymbol member, out ImmutableArray<AttributeData> attributes)
+        internal static bool TryGetInjectionAttributes(ISymbol member, out ImmutableArray<AttributeData> attributes)
         {
             attributes = member.DeclaredAccessibility == Accessibility.Public ? member.GetAttributes() : ImmutableArray<AttributeData>.Empty;
             return attributes.Any(IsInjection);
         }
 
-        private static bool HasInjectionAttribute(INamedTypeSymbol type) =>
+        internal static bool HasInjectionAttribute(INamedTypeSymbol type) =>
             type.GetAttributes().Any(IsInjection) || type.AllInterfaces.Any(iface => iface.GetAttributes().Any(IsInjection));
 
-        private static bool IsInjection(AttributeData attribute)
+        internal static bool IsInjection(AttributeData attribute)
         {
             var attributeClass = attribute.AttributeClass;
             return attributeClass is not null
