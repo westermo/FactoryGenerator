@@ -289,6 +289,91 @@ public class ContainerlessGeneratorTests
     }
 
     [Test]
+    public void OverridesReplaceAServiceForEveryConsumerAndSkipWhatOnlyItNeeded()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Built { get; } = new();
+                public static List<string> Disposed { get; } = new();
+            }
+
+            public interface IApp
+            {
+                string Describe();
+            }
+
+            public interface IStore
+            {
+                string Name { get; }
+            }
+
+            public interface IClock;
+            public interface IAudit;
+            public interface IReporter;
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock
+            {
+                public Clock() => Log.Built.Add("Clock");
+            }
+
+            [Inject]
+            public sealed class Audit : IAudit
+            {
+                public Audit() => Log.Built.Add("Audit");
+            }
+
+            [Inject]
+            public sealed class Store : IStore, IDisposable
+            {
+                public Store(IClock clock, IAudit audit) => Log.Built.Add("Store");
+                public string Name => "Real";
+                public void Dispose() => Log.Disposed.Add("Store");
+            }
+
+            public sealed class FakeStore : IStore, IDisposable
+            {
+                public string Name => "Fake";
+                public void Dispose() => Log.Disposed.Add("Fake");
+            }
+
+            [Inject]
+            public sealed class Reporter(IClock clock) : IReporter;
+
+            [Inject]
+            public sealed class App(IStore store, IReporter reporter, IStore again) : IApp
+            {
+                public string Describe() => $"{store.Name}|{ReferenceEquals(store, again)}";
+            }
+
+            public static class Probe
+            {
+                public static string Run(bool overrideStore)
+                {
+                    Log.Built.Clear();
+                    Log.Disposed.Clear();
+                    var root = IApp.Resolve(overrideStore ? new RootForIApp.Overrides { Store = new FakeStore() } : null);
+                    var description = root.Describe();
+                    root.Dispose();
+                    return $"{description}:{string.Join(",", Log.Built)}:{string.Join(",", Log.Disposed)}";
+                }
+            }
+            """);
+
+        assembly.Probe(false).ShouldBe("Real|False:Clock,Audit,Store,Audit,Store:Store,Store");
+        assembly.Probe(true).ShouldBe("Fake|True:Clock:");
+    }
+
+    [Test]
     public void MembersClashingWithTheRootAreImplementedExplicitly()
     {
         var assembly = Harness.Load("""

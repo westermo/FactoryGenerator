@@ -12,22 +12,23 @@ namespace FactoryGenerator.Containerless
     internal static class RootWriter
     {
         /// <summary>Member names of the root that forwarded members and Resolve parameters must not use.</summary>
-        public static readonly string[] ReservedNames = { "Gather", "value" };
+        public static readonly string[] ReservedNames = { "Gather", "value", "overrides" };
 
         public static string Write(EntryPointData entry, World world, string toolName, string version)
         {
-            var statements = world.Nodes.Select(node =>
+            var statements = world.Overrides.Select(service => $"{service.Service}? {service.Local} = overrides?.{service.Property};").Concat(world.Nodes.Select(node =>
                 node.Need.IsTrue ? $"{node.TypeName} {node.Local} = {node.Creation()};"
                 : node.Need.IsFalse ? $"{node.TypeName}? {node.Local} = null;"
-                : $"{node.TypeName}? {node.Local} = {world.RenderCondition(node.Need)} ? {node.Creation()} : null;").ToList();
+                : $"{node.TypeName}? {node.Local} = {world.RenderCondition(node.Need)} ? {node.Creation()} : null;")).ToList();
             var value = world.Value();
 
             var owned = world.Nodes.Where(node => node.IsDisposable && !node.Need.IsFalse).ToList();
             var fields = owned.Select((node, i) => (Node: node, Type: node.Need.IsTrue ? node.TypeName : node.TypeName + "?", Field: "m_disposable" + i, Parameter: "disposable" + i)).ToList();
             var parameters = world.Booleans.Select(boolean => $"bool {boolean.Identifier}")
                                   .Concat(world.Externals.Select(external => $"{external.Parameter.TypeFullName} {external.Identifier}"))
+                                  .Append($"{entry.RootName}.Overrides? overrides = null")
                                   .ToList();
-            var arguments = world.Booleans.Select(boolean => boolean.Identifier).Concat(world.Externals.Select(external => external.Identifier));
+            var arguments = world.Booleans.Select(boolean => boolean.Identifier).Concat(world.Externals.Select(external => external.Identifier)).Append("overrides");
             var access = entry.IsPublic ? "public" : "internal";
 
             var builder = new StringBuilder();
@@ -50,6 +51,14 @@ namespace FactoryGenerator.Containerless
 
         /// <summary>The resolved <see cref=""{entry.QualifiedName}""/>.</summary>
         public {entry.QualifiedName} Value => m_value;
+
+        /// <summary>
+        /// Replacements for services of the world. A supplied service is used by every consumer instead of the
+        /// world's own implementation, which is then not constructed, and is not disposed by the root.
+        /// </summary>
+        public sealed class Overrides
+        {{
+{string.Concat(world.Overrides.Select(service => $"            public {service.Service}? {service.Property} {{ get; init; }}\r\n"))}        }}
 
         internal static {entry.RootName} Resolve({string.Join(", ", parameters)})
         {{

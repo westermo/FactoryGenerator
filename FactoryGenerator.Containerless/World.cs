@@ -46,6 +46,13 @@ namespace FactoryGenerator.Containerless
     internal sealed class World
     {
         private const string KeyAtomPrefix = "key:";
+        private const string OverrideAtomPrefix = "override:";
+
+        /// <summary>
+        /// A node needed under a condition with more terms than this is constructed unconditionally instead,
+        /// trading a possibly unneeded construction for bounded generated code.
+        /// </summary>
+        private const int MaxNeedTerms = 8;
 
         private readonly InjectionAnalysis m_analysis;
         private readonly Dictionary<InjectionData, WorldNode> m_shared = new();
@@ -54,6 +61,7 @@ namespace FactoryGenerator.Containerless
         private readonly List<ParameterData> m_externals = new();
         private readonly HashSet<(string, string)> m_seenExternals = new();
         private readonly HashSet<string> m_localNames;
+        private readonly Dictionary<string, string> m_overrideLocals = new(StringComparer.Ordinal);
 
         private World(InjectionAnalysis analysis, IEnumerable<string> reservedNames)
         {
@@ -72,6 +80,9 @@ namespace FactoryGenerator.Containerless
         /// <summary>Externally supplied values, sorted by type, with their parameter identifiers.</summary>
         public List<(ParameterData Parameter, string Identifier)> Externals { get; } = new();
 
+        /// <summary>Every service requested in the world, which <c>Resolve</c> lets the caller override, in request order.</summary>
+        public List<(string Service, string Property, string Local)> Overrides { get; } = new();
+
         /// <summary>True when a collection mixes unconditional and key-gated elements, needing the <c>Gather</c> helper.</summary>
         public bool UsesGather { get; private set; }
 
@@ -82,14 +93,17 @@ namespace FactoryGenerator.Containerless
         {
             var world = new World(analysis, reservedNames);
             var rootDependencies = new List<(WorldNode Node, Condition When)>();
-            world.Value = world.RequestService(serviceFullName, rootDependencies);
+            // The entry service itself is not overridable: overriding it would leave nothing to resolve.
+            world.Value = world.RequestService(serviceFullName, rootDependencies, overridable: false);
             world.AssignIdentifiers(reservedNames);
             world.PropagateNeeds(rootDependencies);
             return world;
         }
 
         public string RenderCondition(Condition condition) =>
-            condition.Render(atom => m_booleanIdentifiers[atom.Substring(KeyAtomPrefix.Length)]);
+            condition.Render((atom, value) => atom.StartsWith(KeyAtomPrefix, StringComparison.Ordinal)
+                ? (value ? "" : "!") + m_booleanIdentifiers[atom.Substring(KeyAtomPrefix.Length)]
+                : m_overrideLocals[atom.Substring(OverrideAtomPrefix.Length)] + (value ? " is not null" : " is null"));
 
         private void AssignIdentifiers(IEnumerable<string> reservedNames)
         {
@@ -121,20 +135,31 @@ namespace FactoryGenerator.Containerless
             for (var i = Nodes.Count - 1; i >= 0; i--)
             {
                 var consumer = Nodes[i];
+                if (consumer.Need.TermCount > MaxNeedTerms)
+                    consumer.Need = Condition.True;
+
                 foreach (var (node, when) in consumer.Dependencies)
                     node.Need = node.Need.Or(consumer.Need.And(when));
             }
         }
 
         /// <summary>
-        /// Resolves a service to the implementation selected by the runtime keys: the first set key's
-        /// implementation, else the last unconditional one.
+        /// Resolves a service to the caller's override if one is given, else to the implementation selected by
+        /// the runtime keys: the first set key's implementation, else the last unconditional one.
         /// </summary>
-        private Func<string> RequestService(string serviceFullName, List<(WorldNode Node, Condition When)> dependencies)
+        private Func<string> RequestService(string serviceFullName, List<(WorldNode Node, Condition When)> dependencies, bool overridable = true)
         {
+            string? overrideLocal = null;
+            if (overridable && !m_overrideLocals.TryGetValue(serviceFullName, out overrideLocal))
+            {
+                var name = OverrideName(serviceFullName);
+                m_overrideLocals[serviceFullName] = overrideLocal = ReserveLocal("_" + LowerFirst(name) + "Override");
+                Overrides.Add((serviceFullName, name, overrideLocal));
+            }
+
             var (fallback, gated) = SelectImplementations(m_analysis.InterfaceInjectors[serviceFullName]);
             var branches = new List<(string Key, WorldNode Node)>(gated.Count);
-            var unselected = Condition.True;
+            var unselected = overridable ? Condition.Atom(OverrideAtomPrefix + serviceFullName, false) : Condition.True;
             foreach (var (key, selected) in gated)
             {
                 m_keys.Add(key);
@@ -148,15 +173,14 @@ namespace FactoryGenerator.Containerless
             if (fallbackNode is not null)
                 dependencies.Add((fallbackNode, unselected));
 
-            if (branches.Count == 0)
-                return () => fallbackNode!.Reference;
-
             return () =>
             {
                 var expression = fallbackNode is null ? BuildMissingImplementationExpression(serviceFullName) : fallbackNode.Reference;
                 for (var i = branches.Count - 1; i >= 0; i--)
                     expression = $"{m_booleanIdentifiers[branches[i].Key]} ? ({serviceFullName}){branches[i].Node.Reference} : {expression}";
-                return $"({expression})";
+                if (overrideLocal is null)
+                    return expression;
+                return branches.Count == 0 ? $"{overrideLocal} ?? {expression}" : $"{overrideLocal} ?? ({expression})";
             };
         }
 
@@ -206,10 +230,10 @@ namespace FactoryGenerator.Containerless
 
             var source = RequestService(lambda.ContainingTypeFullName, node.Dependencies);
             if (!lambda.IsMethod)
-                return () => $"{source()}.{lambda.MemberName}";
+                return () => $"({source()}).{lambda.MemberName}";
 
             var arguments = Arguments(lambda.MethodParameters, AnalyzeParameters(lambda.MethodParameters, m_analysis.AvailableInterfaceFullNames), node, injection);
-            return () => $"{source()}.{GetLambdaMethodName(lambda)}({arguments()})";
+            return () => $"({source()}).{GetLambdaMethodName(lambda)}({arguments()})";
         }
 
         private Func<string> Arguments(ImmutableArray<ParameterData> parameters, ParameterAnalysis analysis, WorldNode node, InjectionData requester)
@@ -324,6 +348,22 @@ namespace FactoryGenerator.Containerless
             name = name.TrimEnd('?', ']', '[');
             return name.Substring(name.LastIndexOf('.') + 1);
         }
+
+        /// <summary>A readable property name for a service, e.g. <c>Store</c> for <c>Sample.IStore</c> or <c>Logger_Worker</c> for <c>ILogger&lt;Worker&gt;</c>.</summary>
+        private string OverrideName(string serviceFullName)
+        {
+            var generic = serviceFullName.IndexOf('<');
+            var name = WithoutInterfacePrefix(ShortName(serviceFullName));
+            if (generic >= 0)
+            {
+                var arguments = System.Text.RegularExpressions.Regex.Replace(serviceFullName.Substring(generic), @"[\w]+\.", string.Empty);
+                name += "_" + GetSanitizedIdentifier(arguments, string.Empty).Trim('_');
+            }
+
+            return ReserveUniqueName(m_overrideNames, name);
+        }
+
+        private readonly HashSet<string> m_overrideNames = new(StringComparer.Ordinal) { "Overrides", "Equals", "GetHashCode", "GetType", "ToString" };
 
         private static string WithoutInterfacePrefix(string name) =>
             name.Length > 1 && name[0] == 'I' && char.IsUpper(name[1]) ? name.Substring(1) : name;

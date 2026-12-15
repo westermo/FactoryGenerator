@@ -69,17 +69,26 @@ namespace FactoryGenerator.Containerless
             return Simplify(m_terms.Concat(other.m_terms).ToList());
         }
 
-        /// <summary>Renders the condition as a C# boolean expression; <paramref name="atom"/> names each atom.</summary>
-        public string Render(Func<string, string> atom)
+        public int TermCount => m_terms.Count;
+
+        /// <summary>Renders the condition as a C# boolean expression; <paramref name="literal"/> renders an atom with its required value.</summary>
+        public string Render(Func<string, bool, string> literal)
         {
             if (IsTrue) return "true";
             if (IsFalse) return "false";
 
-            var terms = m_terms.Select(term => string.Join(" && ", term.Select(literal => (literal.Value ? "" : "!") + atom(literal.Key)))).ToList();
-            return terms.Count == 1
-                ? terms[0]
-                : string.Join(" || ", m_terms.Zip(terms, (term, text) => term.Count > 1 ? $"({text})" : text));
+            if (m_terms.Count == 1)
+                return RenderTerm(m_terms[0], literal);
+
+            // Literals shared by every term are factored out: (a && b) || (a && c) renders as a && (b || c).
+            var common = m_terms[0].Where(pair => m_terms.All(term => term.TryGetValue(pair.Key, out var value) && value == pair.Value)).ToList();
+            var rest = m_terms.Select(term => term.Where(pair => !common.Any(shared => shared.Key == pair.Key)).ToList()).ToList();
+            var disjunction = string.Join(" || ", rest.Select(term => term.Count > 1 ? $"({RenderTerm(term, literal)})" : RenderTerm(term, literal)));
+            return common.Count == 0 ? disjunction : $"{RenderTerm(common, literal)} && ({disjunction})";
         }
+
+        private static string RenderTerm(IEnumerable<KeyValuePair<string, bool>> term, Func<string, bool, string> literal) =>
+            string.Join(" && ", term.Select(pair => literal(pair.Key, pair.Value)));
 
         private static SortedDictionary<string, bool>? TryMerge(SortedDictionary<string, bool> left, SortedDictionary<string, bool> right)
         {
