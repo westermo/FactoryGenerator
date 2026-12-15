@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797250960179,
+  "lastUpdate": 1797358115801,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -1992,6 +1992,132 @@ window.BENCHMARK_DATA = {
             "value": 89.28194278478622,
             "unit": "ns",
             "range": "± 1.0049665022269538"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1c071380491e866e4342442824a8627bbb94c0c4",
+          "message": "Simplify generator internals and generated code; fix IContainer matching and static singletons in scopes (#36)\n\n* Simplify generator pipeline, generated code and runtime helpers\n\n- Replace BooleanInjection (Value was always true) with InjectionData.BooleanKey\n- MemberName returns a bare identifier instead of appending () that callers stripped\n- Share boolean implementation selection between cycle detection and emission\n- Walk the assembly reference graph once for both relevance and distances\n- Replace ref HashSet out-params with a ParameterAnalysis value; unify the\n  three collection-conversion switches into ConvertCollection\n- Bundle static-extension emit state into StaticEmitContext; merge the four\n  copy-pasted Resolve_ templates; drop the never-read ResolveAll flag\n- Emit declarations and collections as one file each instead of one file per\n  member (removes the case-insensitive hint-name workaround)\n- Generate a single AddChainCollection<T> helper instead of repeating the chain\n  walk in every collection; simplify AttachToBase/DetachFromBase; drop GetTop\n- Merge ResolvedInstanceTracker disposal starts; middleware disposes the\n  provider it created\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix IContainer substring match and per-scope static singletons\n\n- Only parameters of exactly FactoryGenerator.IContainer receive the\n  container itself; other types whose names contain IContainer (e.g.\n  IContainerFactory) were wrongly given the container and failed to compile.\n- Static-extension Resolve_ for [Singleton] now caches, tracks and builds on\n  the root container (m_singletonOwner), so resolving through a lifetime scope\n  returns the same instance as the dictionary-based container.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-15T18:56:54+01:00",
+          "tree_id": "4a5f847716e3a5a99b8f99305a9247ab1409fe2d",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/1c071380491e866e4342442824a8627bbb94c0c4"
+        },
+        "date": 1797358115185,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 124.80824358463288,
+            "unit": "ns",
+            "range": "± 2.1446777768733223"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 12.99938777089119,
+            "unit": "ns",
+            "range": "± 0.08221016605348111"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 13.19300073927099,
+            "unit": "ns",
+            "range": "± 0.043728805040146805"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 14.26175606250763,
+            "unit": "ns",
+            "range": "± 0.06950478712799571"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 20.174017655352753,
+            "unit": "ns",
+            "range": "± 0.02548837439335138"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 7345.533421107701,
+            "unit": "ns",
+            "range": "± 109.52248085994628"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 8335.244918823242,
+            "unit": "ns",
+            "range": "± 169.93778809529306"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 7797.458955031175,
+            "unit": "ns",
+            "range": "± 105.00090540959062"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 33.364610683918,
+            "unit": "ns",
+            "range": "± 0.11667264516804138"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 24.966350293585233,
+            "unit": "ns",
+            "range": "± 0.10517921532114975"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingleton",
+            "value": 12.266668913619858,
+            "unit": "ns",
+            "range": "± 0.05647405161869398"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingletonNullContainer",
+            "value": 17.257526533944265,
+            "unit": "ns",
+            "range": "± 0.19386754804122278"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveTransient",
+            "value": 16.955626068370684,
+            "unit": "ns",
+            "range": "± 0.24923904084121742"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChain",
+            "value": 119.00545864105224,
+            "unit": "ns",
+            "range": "± 0.5376424312096426"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChainNullContainer",
+            "value": 127.3544907728831,
+            "unit": "ns",
+            "range": "± 1.897256498148088"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollection",
+            "value": 129.15458233015877,
+            "unit": "ns",
+            "range": "± 0.9443647633308369"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollectionNullContainer",
+            "value": 121.098557416598,
+            "unit": "ns",
+            "range": "± 1.3489805768577794"
           }
         ]
       }
