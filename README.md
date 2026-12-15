@@ -1,5 +1,6 @@
 [![Nuget (Generator)](https://img.shields.io/nuget/v/FactoryGenerator?style=flat-square)](https://www.nuget.org/packages/FactoryGenerator/)
 [![Nuget (Attributes)](https://img.shields.io/nuget/v/FactoryGenerator.Attributes?style=flat-square)](https://www.nuget.org/packages/FactoryGenerator.Attributes/)
+[![Nuget (Containerless)](https://img.shields.io/nuget/v/FactoryGenerator.Containerless?style=flat-square)](https://www.nuget.org/packages/FactoryGenerator.Containerless/)
 [![Nuget (AspNetCore)](https://img.shields.io/nuget/v/FactoryGenerator.Extensions.AspNetCore?style=flat-square)](https://www.nuget.org/packages/FactoryGenerator.Extensions.AspNetCore/)
 [![Build](https://img.shields.io/github/actions/workflow/status/westermo/FactoryGenerator/build.yml?branch=main&style=flat-square)](https://github.com/westermo/FactoryGenerator/actions)
 [![License](https://img.shields.io/github/license/westermo/FactoryGenerator?style=flat-square)](https://github.com/westermo/FactoryGenerator/blob/develop/LICENSE)
@@ -12,17 +13,23 @@ with [Autofac](https://autofac.org/) beyond syntax choices.
 - **Attribute-based Generation:** Simply decorate your code with attributes like ```[Inject]```,```[Singleton]```,```[Self]``` and more and your IoC container will be woven together.
 - **Test-Overridability:** Need to swap out one injection for another to test something? Simply ```[Inject]``` a replacement inside your test project for a new container.
 - **Plugin Architecture:** Load AOT-compiled plugin assemblies at runtime and chain their containers together without reflection.
+- **Containerless Worlds:** Resolve a closed-world application once, as straight-line construction code with no container at all, for maximal JIT and AOT friendliness.
+- **Build-time Feature Switches:** Fix `[Boolean]` keys at build time so trimming and AOT compilation drop the implementations they disable.
 
 ## Documentation
 
 ### Usage
 
-FactoryGenerator consists of three seperate Nuget packages. **FactoryGenerator**, **FactoryGenerator.Attributes**, and **FactoryGenerator.Extensions.AspNetCore**.
+FactoryGenerator consists of four seperate Nuget packages. **FactoryGenerator**, **FactoryGenerator.Containerless**, **FactoryGenerator.Attributes**, and **FactoryGenerator.Extensions.AspNetCore**.
 
 **FactoryGenerator:**
 
 References this package to your top-level project, or whichever project will act as the place to "Weave together" your IoC container. If your code fits in a singular project, then just add this nuget
 package to that. Typically these would be your "Console/WPF Application" and the likes, and not your classlibs.
+
+**FactoryGenerator.Containerless:**
+
+An alternative to **FactoryGenerator** for closed-world applications: instead of a container, it generates code that builds your whole application once. See [Containerless Worlds](#containerless-worlds).
 
 **FactoryGenerator.Attributes:**
 
@@ -117,7 +124,7 @@ Generated containers also implement `IAsyncDisposable`. If you are working with 
 | ```Scoped```              |      Ensures that this type will be resolved once per created scope, if you do not use IContainer.BeginLifetimeScope(), this behaves like a singleton | ```Inject``` |
 | ```Boolean(string key)``` | Creates a Runtime switch to decide whether this type should be the one that gets resolved<br/>(or the best fitting fallback option, otherwise)        | ```Inject``` |
 
-`InjectionPriority(int)` is an **assembly-level** attribute rather than an injection attribute.
+`InjectionPriority(int)`, `FeatureSwitch(string key)` and `EntryPoint<T>` are **assembly-level** attributes rather than injection attributes; see [Build-time Feature Switches](#build-time-feature-switches) and [Containerless Worlds](#containerless-worlds).
 
 If every implementation of a service is guarded by `[Boolean(...)]` and no ungated fallback exists, resolving that service throws `InvalidOperationException` when none of the booleans select an implementation.
 
@@ -139,6 +146,27 @@ using FactoryGenerator.Attributes;
 Higher priority values win over lower ones, and assemblies default to priority `0`. If two assemblies have the same priority, FactoryGenerator falls back to the normal dependency graph ordering, where the current project overrides its references and direct references override deeper transitive ones. Assemblies in the same graph tier are then ordered deterministically by assembly name.
 
 This assembly-level `InjectionPriority` only affects **which implementation wins during generated service resolution** when multiple assemblies provide the same service. It does **not** control plugin/container chaining order in `ContainerRegistry`.
+
+### Build-time Feature Switches
+
+A `[Boolean]` key is normally a runtime input: a constructor parameter of the generated container. Declaring it a feature switch instead makes its value come from the `AppContext` switch of the same name:
+
+```csharp
+[assembly: FeatureSwitch("MyApp.UseDiskStore")]
+
+[Inject, Boolean("MyApp.UseDiskStore")]
+public class DiskStore : IStore { }
+```
+
+The generated switch property carries `[FeatureSwitchDefinition]`, so a trimmed or AOT-compiled application can fix the value at build time, and the trimmer removes the construction of every implementation that value disables:
+
+```xml
+<ItemGroup>
+  <RuntimeHostConfigurationOption Include="MyApp.UseDiskStore" Value="false" Trim="true" />
+</ItemGroup>
+```
+
+Without trimming, the switch is read at runtime, e.g. from `runtimeconfig.json` or `AppContext.SetSwitch`.
 
 ### Unprovided Values
 
@@ -315,6 +343,31 @@ app.Run();
 This integration allows you to inject standard framework services (like `IConfiguration` or `ILogger`) into your `[Inject]`ed classes, and ensures that `[Scoped]` services are correctly disposed of at the end of each HTTP request.
 
 If a request-scoped FactoryGenerator service only implements `IAsyncDisposable`, the middleware disposes it asynchronously at the end of the request.
+
+### Containerless Worlds
+
+**FactoryGenerator.Containerless** takes the opposite approach to a container: the application is a closed world, resolved exactly once at startup. Declare the interface your application is resolved as, and the generator writes the code that builds everything behind it, in dependency order, with no dictionaries, no lookups and no runtime registration:
+
+```csharp
+using FactoryGenerator.Attributes;
+
+[assembly: EntryPoint<IApplication>]
+
+// Runtime [Boolean] keys first, then values the world cannot construct itself.
+using var app = IApplication.Resolve(true, settings);
+app.Run();
+```
+
+`IApplication.Resolve(...)` builds the world and returns a root that implements `IApplication` by forwarding to the resolved instance (also available as `.Value`), so it can be used and passed around as the interface itself. Disposing the root disposes everything the world constructed, in reverse construction order. It requires C# 14.
+
+In a world resolved once:
+
+- **Sharing:** a `[Singleton]` is one instance shared by everything that uses it; any other implementation is constructed once for each consumer. `[Scoped]` means the same as `[Singleton]`.
+- **Inputs:** runtime `[Boolean]` keys and values the world cannot construct itself become parameters of `Resolve`. Only what the keys select is constructed. Feature switches are read from `AppContext` instead.
+- **Overrides:** any service can be replaced through the optional `Overrides` parameter, e.g. `IApplication.Resolve(overrides: new() { Clock = fakeClock })`. Every consumer gets the replacement, whatever only the replaced implementation needed is not constructed, and the root does not dispose replacements.
+- **Collections:** `IEnumerable<T>`, `T[]`, `List<T>`, `ImmutableArray<T>` and `ReadOnlySpan<T>` are fixed arrays of every implementation. An implementation that consumes the collection of its own service (a composite) is left out of it.
+- **Deferral:** construction is eager. Request `Func<T>` to construct a new `T` on every call, owned by the caller, or `Lazy<T>` to construct it once on first use, owned by the world. A singleton only used through deferred requests is itself constructed lazily.
+- **Closed world:** cycles, missing implementations of the entry point, inaccessible implementations and container-only dependencies (`IContainer`, `IMap<TKey, TResult>`) are compile-time errors. Deferral does not break cycles.
 
 ### Plugin / AOT Container Loading
 FactoryGenerator supports a plugin architecture where multiple assemblies each generate their own container, and these containers are chained together at runtime. This works seamlessly with AOT-compiled assemblies since no reflection is involved — discovery is entirely push-based via ```[ModuleInitializer]```.

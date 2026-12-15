@@ -7,3 +7,5 @@ with [Autofac](https://autofac.org/) beyond syntax choices.
 - **ASP.NET Core Integration:** Seamlessly integrate your source-generated container with the standard ASP.NET Core web pipeline.
 - **Generic Service Maps:** Inject ```IMap<TKey, TResult>``` to resolve a registered closed generic service from a key value or type argument, without runtime type dictionaries.
 - **Plugin Architecture:** Load AOT-compiled plugin assemblies at runtime and chain their containers together without reflection.
+- **Containerless Worlds:** With **FactoryGenerator.Containerless**, resolve a closed-world application once, as straight-line construction code with no container at all.
+- **Build-time Feature Switches:** Fix ```[Boolean]``` keys at build time with ```[assembly: FeatureSwitch("Key")]```, so trimming and AOT compilation drop the implementations they disable.
