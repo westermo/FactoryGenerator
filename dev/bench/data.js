@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797358115801,
+  "lastUpdate": 1797358117710,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -3038,6 +3038,102 @@ window.BENCHMARK_DATA = {
             "value": 487607.7210286458,
             "unit": "ns",
             "range": "± 109840.90360084345"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1c071380491e866e4342442824a8627bbb94c0c4",
+          "message": "Simplify generator internals and generated code; fix IContainer matching and static singletons in scopes (#36)\n\n* Simplify generator pipeline, generated code and runtime helpers\n\n- Replace BooleanInjection (Value was always true) with InjectionData.BooleanKey\n- MemberName returns a bare identifier instead of appending () that callers stripped\n- Share boolean implementation selection between cycle detection and emission\n- Walk the assembly reference graph once for both relevance and distances\n- Replace ref HashSet out-params with a ParameterAnalysis value; unify the\n  three collection-conversion switches into ConvertCollection\n- Bundle static-extension emit state into StaticEmitContext; merge the four\n  copy-pasted Resolve_ templates; drop the never-read ResolveAll flag\n- Emit declarations and collections as one file each instead of one file per\n  member (removes the case-insensitive hint-name workaround)\n- Generate a single AddChainCollection<T> helper instead of repeating the chain\n  walk in every collection; simplify AttachToBase/DetachFromBase; drop GetTop\n- Merge ResolvedInstanceTracker disposal starts; middleware disposes the\n  provider it created\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix IContainer substring match and per-scope static singletons\n\n- Only parameters of exactly FactoryGenerator.IContainer receive the\n  container itself; other types whose names contain IContainer (e.g.\n  IContainerFactory) were wrongly given the container and failed to compile.\n- Static-extension Resolve_ for [Singleton] now caches, tracks and builds on\n  the root container (m_singletonOwner), so resolving through a lifetime scope\n  returns the same instance as the dictionary-based container.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-15T18:56:54+01:00",
+          "tree_id": "4a5f847716e3a5a99b8f99305a9247ab1409fe2d",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/1c071380491e866e4342442824a8627bbb94c0c4"
+        },
+        "date": 1797358117688,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 7895889.034375,
+            "unit": "ns",
+            "range": "± 911872.476775018"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph_StaticExtensionsEnabled",
+            "value": 14373504.219827587,
+            "unit": "ns",
+            "range": "± 902690.4090153754"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 3395670.284375,
+            "unit": "ns",
+            "range": "± 572386.973975914"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsDisabled",
+            "value": 845489.0691964285,
+            "unit": "ns",
+            "range": "± 6681.1832313843815"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsEnabled",
+            "value": 960993.229525862,
+            "unit": "ns",
+            "range": "± 132845.50140996528"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 4059327.5651041665,
+            "unit": "ns",
+            "range": "± 692346.4422575333"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 1810168.6600215517,
+            "unit": "ns",
+            "range": "± 172749.69510393759"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 32439.94967854818,
+            "unit": "ns",
+            "range": "± 12649.212776424769"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 591730.0251212284,
+            "unit": "ns",
+            "range": "± 44298.842970871316"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 961930.6377604167,
+            "unit": "ns",
+            "range": "± 174724.13140178134"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 1037231.01953125,
+            "unit": "ns",
+            "range": "± 144345.84328353804"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 868668.5094401041,
+            "unit": "ns",
+            "range": "± 5373.875404448989"
           }
         ]
       }
