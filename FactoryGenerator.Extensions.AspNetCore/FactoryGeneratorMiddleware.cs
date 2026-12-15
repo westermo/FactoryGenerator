@@ -21,7 +21,8 @@ internal sealed class FactoryGeneratorMiddleware
         var scope = _container is IContainerScopeFactory scopeFactory
             ? scopeFactory.BeginLifetimeScope(requestContainer)
             : _container.BeginLifetimeScope();
-        context.RequestServices = new FactoryGeneratorServiceProvider(originalProvider, scope);
+        var requestServices = new FactoryGeneratorServiceProvider(originalProvider, scope);
+        context.RequestServices = requestServices;
 
         try
         {
@@ -29,10 +30,7 @@ internal sealed class FactoryGeneratorMiddleware
         }
         finally
         {
-            if (context.RequestServices is FactoryGeneratorServiceProvider wrapper)
-            {
-                await wrapper.DisposeAsync();
-            }
+            await requestServices.DisposeAsync();
             context.RequestServices = originalProvider;
         }
     }

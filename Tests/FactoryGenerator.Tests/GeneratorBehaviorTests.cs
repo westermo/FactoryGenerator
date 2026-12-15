@@ -1025,7 +1025,7 @@ public static class StaticResolution
 
         var expectedMessage = $"Cannot resolve {assemblyName}.IService without a matching implementation";
         var declarations = generatorResult.GeneratedSources
-                                          .Single(sourceResult => sourceResult.HintName == $"FactoryGenerator.Declarations/{assemblyName}_IService().g.cs")
+                                          .Single(sourceResult => sourceResult.HintName == "FactoryGenerator.DependencyInjectionContainer/Declarations.g.cs")
                                           .SourceText
                                           .ToString();
         declarations.ShouldContain(expectedMessage);

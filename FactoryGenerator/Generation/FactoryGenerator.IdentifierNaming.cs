@@ -1,23 +1,53 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace FactoryGenerator
 {
     /// <summary>
-    /// Helpers for producing valid, collision-free C# identifiers for generated boolean
-    /// parameters, externally-supplied constructor parameters, and boolean-gated selection
-    /// expressions shared between the container and static-extension code generators.
+    /// Implementation selection and collision-free identifiers for generated boolean parameters and
+    /// externally-supplied values, shared by the container and static-extension code generators.
     /// </summary>
     public partial class FactoryGenerator
     {
+        /// <summary>
+        /// Decides which implementation of a service is used. <c>Fallback</c> is the last unconditional
+        /// registration (null if every registration is <c>[Boolean]</c>-gated); <c>Gated</c> lists each boolean
+        /// key, most recently registered first, with the last implementation it enables. The first set key wins.
+        /// </summary>
+        private static (InjectionData? Fallback, List<(string Key, InjectionData Selected)> Gated) SelectImplementations(
+            IReadOnlyList<InjectionData> possibilities)
+        {
+            var fallback = possibilities.LastOrDefault(possibility => possibility.BooleanKey is null);
+            var gated = possibilities.Select(possibility => possibility.BooleanKey)
+                                     .OfType<string>()
+                                     .Distinct()
+                                     .Reverse()
+                                     .Select(key => (key, possibilities.Last(possibility => possibility.BooleanKey == key)))
+                                     .ToList();
+            return (fallback, gated);
+        }
+
+        /// <summary>Builds the (possibly boolean-gated) expression that resolves a service.</summary>
+        private static string BuildBooleanSelectionExpression(
+            string typeFullName,
+            IReadOnlyList<InjectionData> possibilities,
+            IReadOnlyDictionary<string, string> booleanIdentifiers,
+            Func<InjectionData, string> implementationExpression)
+        {
+            var (fallback, gated) = SelectImplementations(possibilities);
+            var expression = fallback is not null
+                ? implementationExpression(fallback)
+                : BuildMissingImplementationExpression(typeFullName);
+
+            for (var i = gated.Count - 1; i >= 0; i--)
+                expression = $"{booleanIdentifiers[gated[i].Key]} ? {implementationExpression(gated[i].Selected)} : {expression}";
+
+            return expression;
+        }
+
         private static void ValidateExternalParameterTypes(List<ParameterData> constructorParameters)
         {
             var ambiguousParameters = constructorParameters
@@ -40,41 +70,17 @@ namespace FactoryGenerator
 
         private static List<T> DistinctByTypeName<T>(IEnumerable<T> values, Func<T, string> typeNameSelector)
         {
-            var distinct = new List<T>();
             var seenTypes = new HashSet<string>();
-
-            foreach (var value in values)
-            {
-                if (!seenTypes.Add(typeNameSelector(value)))
-                    continue;
-
-                distinct.Add(value);
-            }
-
-            return distinct;
+            return values.Where(value => seenTypes.Add(typeNameSelector(value))).ToList();
         }
 
         private static Dictionary<string, string> BuildBooleanParameterIdentifiers(IEnumerable<string> booleanKeys, IEnumerable<string> reservedNames)
         {
-            var identifiers = new Dictionary<string, string>();
             var usedNames = new HashSet<string>(reservedNames);
-
-            foreach (var booleanKey in booleanKeys)
-            {
-                var candidate = GetBooleanParameterIdentifier(booleanKey);
-                var suffix = 1;
-                while (!usedNames.Add(candidate))
-                {
-                    candidate = $"{candidate}_{suffix}";
-                    suffix++;
-                }
-
-                identifiers[booleanKey] = candidate;
-            }
-
-            return identifiers;
+            return booleanKeys.ToDictionary(key => key, key => ReserveUniqueName(usedNames, GetSanitizedIdentifier(key, "boolean_")));
         }
 
+        /// <summary>Assigns one identifier per external parameter type (external values are resolved by type).</summary>
         private static Dictionary<string, string> BuildExternalParameterIdentifiers(IEnumerable<ParameterData> parameters, IEnumerable<string> reservedNames)
         {
             var identifiers = new Dictionary<string, string>();
@@ -82,72 +88,18 @@ namespace FactoryGenerator
 
             foreach (var parameter in parameters.OrderBy(parameter => parameter.TypeFullName, StringComparer.Ordinal))
             {
-                if (identifiers.ContainsKey(parameter.TypeFullName))
-                    continue;
-
-                var candidate = GetExternalParameterIdentifier(parameter.Name);
-                var suffix = 1;
-                while (!usedNames.Add(candidate))
-                {
-                    candidate = $"{candidate}_{suffix}";
-                    suffix++;
-                }
-
-                identifiers[parameter.TypeFullName] = candidate;
+                if (!identifiers.ContainsKey(parameter.TypeFullName))
+                    identifiers[parameter.TypeFullName] = ReserveUniqueName(usedNames, GetSanitizedIdentifier(parameter.Name, "argument_"));
             }
 
             return identifiers;
         }
 
-        private static string BuildBooleanSelectionExpression(
-            string typeFullName,
-            IReadOnlyList<InjectionData> possibilities,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            Func<InjectionData, string> implementationExpression)
+        private static string ReserveUniqueName(HashSet<string> usedNames, string candidate)
         {
-            if (possibilities.All(possibility => possibility.BooleanInjection is null))
-                return implementationExpression(possibilities.Last());
-
-            var keys = possibilities.Select(possibility => possibility.BooleanInjection?.Key)
-                .OfType<string>()
-                .Distinct()
-                .Reverse()
-                .ToArray();
-
-            var fallback = possibilities.LastOrDefault(possibility => possibility.BooleanInjection is null);
-            var fallbackExpression = fallback is not null
-                ? implementationExpression(fallback)
-                : BuildMissingImplementationExpression(typeFullName);
-
-            if (keys.Length == 0)
-                return fallbackExpression;
-
-            var last = keys.Last();
-            var selection = new StringBuilder();
-            foreach (var key in keys)
-            {
-                var selected = possibilities.LastOrDefault(possibility =>
-                    possibility.BooleanInjection?.Value == true && possibility.BooleanInjection?.Key == key) ?? fallback;
-                var selectedExpression = selected is not null
-                    ? implementationExpression(selected)
-                    : BuildMissingImplementationExpression(typeFullName);
-
-                selection.Append(key == last
-                    ? $"{booleanIdentifiers[key]} ? {selectedExpression} : {fallbackExpression}"
-                    : $"{booleanIdentifiers[key]} ? {selectedExpression} : ");
-            }
-
-            return selection.ToString();
-        }
-
-        private static string GetBooleanParameterIdentifier(string booleanKey)
-        {
-            return GetSanitizedIdentifier(booleanKey, "boolean_");
-        }
-
-        private static string GetExternalParameterIdentifier(string parameterName)
-        {
-            return GetSanitizedIdentifier(parameterName, "argument_");
+            for (var suffix = 1; !usedNames.Add(candidate); suffix++)
+                candidate = $"{candidate}_{suffix}";
+            return candidate;
         }
 
         private static string GetSanitizedIdentifier(string value, string prefix)

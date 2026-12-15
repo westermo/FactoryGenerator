@@ -1,10 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -20,87 +18,89 @@ namespace FactoryGenerator
     {
         private static bool IsAtLeastCSharp14(ParseOptions options, CancellationToken _)
         {
-            if (options is not CSharpParseOptions csOptions) return false;
-            // C# 14 = 1400 in Roslyn's LanguageVersion enum.
-            // LanguageVersion.Preview == int.MaxValue, which is also >= 1400.
+            // C# 14 = 1400 in Roslyn's LanguageVersion enum; Preview (int.MaxValue) also qualifies.
             const int CSharp14 = 1400;
-            return (int) csOptions.LanguageVersion >= CSharp14;
+            return options is CSharpParseOptions csOptions && (int) csOptions.LanguageVersion >= CSharp14;
         }
 
         private static bool GetEmitStaticExtensions(AnalyzerConfigOptionsProvider provider, CancellationToken _)
         {
-            if (!provider.GlobalOptions.TryGetValue($"build_property.{nameof(FactoryGenerator)}_EmitStaticExtensions", out var value))
-                return true;
-            return !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+            return !provider.GlobalOptions.TryGetValue($"build_property.{nameof(FactoryGenerator)}_EmitStaticExtensions", out var value)
+                   || !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// One generated <c>{Type}Extensions</c> class, and the runtime inputs its whole construction chain
+        /// needs: the booleans and external values of itself and everything it (transitively) depends on.
+        /// </summary>
         private sealed class StaticExtensionSpec
         {
-            public StaticExtensionSpec(string typeFullName, string typeMemberName, string extensionClassName, List<InjectionData> possibilities, MapData? map = null)
+            public StaticExtensionSpec(string typeFullName, string typeMemberName, List<InjectionData> possibilities, MapData? map = null)
             {
                 TypeFullName = typeFullName;
-                TypeMemberName = typeMemberName;
-                ExtensionClassName = extensionClassName;
+                ExtensionClassName = typeMemberName + "Extensions";
                 Possibilities = possibilities;
                 Map = map;
             }
 
             public string TypeFullName { get; }
-            public string TypeMemberName { get; }
             public string ExtensionClassName { get; }
             public List<InjectionData> Possibilities { get; }
 
             /// <summary>Set for a generated <c>IMap</c>, whose requirements are those of the services it maps to.</summary>
             public MapData? Map { get; }
-            public List<string> BooleanKeys { get; } = new List<string>();
-            public List<ParameterData> ExternalParameters { get; } = new List<ParameterData>();
-            public List<StaticDependencyReference> Dependencies { get; } = new List<StaticDependencyReference>();
+            public List<string> BooleanKeys { get; } = new();
+            public List<ParameterData> ExternalParameters { get; } = new();
+
+            /// <summary>The services this one resolves directly, whose requirements it inherits.</summary>
+            public List<string> Dependencies { get; } = new();
         }
 
-        private sealed class StaticDependencyReference
+        /// <summary>Everything the static-extension emitters share once the specs and identifiers are known.</summary>
+        private sealed class StaticEmitContext
         {
-            public StaticDependencyReference(string typeFullName, bool resolveAll)
+            private readonly HashSet<string> m_availableInterfaces;
+            private readonly Dictionary<InjectionData, ConstructorData?> m_constructors;
+
+            public StaticEmitContext(Dictionary<string, StaticExtensionSpec> specs,
+                                     HashSet<string> availableInterfaces,
+                                     Dictionary<InjectionData, ConstructorData?> constructors,
+                                     Dictionary<string, string> booleanIdentifiers,
+                                     Dictionary<string, string> externalIdentifiers)
             {
-                TypeFullName = typeFullName;
-                ResolveAll = resolveAll;
+                Specs = specs;
+                m_availableInterfaces = availableInterfaces;
+                m_constructors = constructors;
+                BooleanIdentifiers = booleanIdentifiers;
+                ExternalIdentifiers = externalIdentifiers;
             }
 
-            public string TypeFullName { get; }
-            public bool ResolveAll { get; }
+            public Dictionary<string, StaticExtensionSpec> Specs { get; }
+            public Dictionary<string, string> BooleanIdentifiers { get; }
+            public Dictionary<string, string> ExternalIdentifiers { get; }
+
+            public ConstructorData? Constructor(InjectionData injection) => GetCachedBestConstructor(injection, m_availableInterfaces, m_constructors);
+
+            /// <summary>The <c>bool</c> and external-value parameters of every method generated for <paramref name="spec"/>.</summary>
+            public IEnumerable<(string Type, string Name)> RuntimeArguments(StaticExtensionSpec spec) =>
+                spec.BooleanKeys.Select(key => (Type: "bool", Name: BooleanIdentifiers[key]))
+                    .Concat(spec.ExternalParameters.Select(parameter => (Type: parameter.TypeFullName, Name: ExternalIdentifiers[parameter.TypeFullName])));
         }
 
-        private static void MakeStaticExtensions(
-            SourceProductionContext context,
-            (InjectionAnalysis Analysis, bool SupportsExtensions) data)
+        private static void GenerateStaticExtensions(InjectionAnalysis analysis, SourceProductionContext context)
         {
-            if (!data.SupportsExtensions) return;
-            try
-            {
-                GenerateStaticExtensions(data.Analysis, data.Analysis.AssemblyName, context);
-            }
-            catch (GeneratorDiagnosticException e)
-            {
-                context.ReportDiagnostic(e.ToDiagnostic());
-            }
-        }
-
-        private static void GenerateStaticExtensions(InjectionAnalysis analysis, string assemblyName, SourceProductionContext context)
-        {
-            var interfaceInjectors = analysis.InterfaceInjectors;
             var interfaceMemberNames = analysis.InterfaceMemberNames;
-            var availableInterfaces = analysis.AvailableInterfaceFullNames;
 
-            // Shared across spec-building (PopulateStaticExtensionDirectRequirements) and code
-            // emission (BuildStaticCreateExpression) below, so each injection's constructor is
-            // selected once instead of twice — see GetCachedBestConstructor.
-            var constructorCache = new Dictionary<InjectionData, ConstructorData?>();
-            var specs = BuildStaticExtensionSpecs(interfaceInjectors, interfaceMemberNames, availableInterfaces, analysis.GeneratedMaps, constructorCache);
+            // Each injection's constructor is selected once and shared by spec building and code emission.
+            var constructors = new Dictionary<InjectionData, ConstructorData?>();
+            var specs = BuildStaticExtensionSpecs(analysis, constructors);
 
             var reservedNames = BuildStaticExtensionReservedNames(specs, interfaceMemberNames);
             var externalIdentifiers = BuildExternalParameterIdentifiers(specs.Values.SelectMany(spec => spec.ExternalParameters), reservedNames);
             var booleanIdentifiers = BuildBooleanParameterIdentifiers(
                 specs.Values.SelectMany(spec => spec.BooleanKeys).Distinct(),
                 reservedNames.Concat(externalIdentifiers.Values));
+            var emit = new StaticEmitContext(specs, analysis.AvailableInterfaceFullNames, constructors, booleanIdentifiers, externalIdentifiers);
 
             var usings = $"""
                           using System;
@@ -108,7 +108,7 @@ namespace FactoryGenerator
                           using System.Collections.Generic;
                           using System.Collections.Immutable;
                           using System.Linq;
-                          namespace {assemblyName}.Generated;
+                          namespace {analysis.AssemblyName}.Generated;
                           #nullable enable
                           """;
             var state = $$"""
@@ -134,18 +134,16 @@ namespace FactoryGenerator
             foreach (var ifaceFull in interfaceMemberNames.Keys)
             {
                 var spec = specs[ifaceFull];
-                var helpers = BuildStaticExtensionClass(spec, specs, availableInterfaces, booleanIdentifiers, externalIdentifiers, constructorCache);
-
                 context.AddSource($"FactoryGenerator.StaticExtensions/{spec.ExtensionClassName}.g.cs",
                                   $$"""
                                     {{usings}}
                                     [GeneratedCode("{{ToolName}}", "{{Version}}")]
                                     public static class {{spec.ExtensionClassName}}
                                     {
-                                        {{helpers}}
+                                        {{BuildStaticExtensionClass(spec, emit)}}
                                         extension({{spec.TypeFullName}})
                                         {
-                                            {{BuildStaticPublicResolveMethods(spec, booleanIdentifiers, externalIdentifiers)}}
+                                            {{BuildStaticPublicResolveMethods(spec, emit)}}
                                         }
                                     }
                                     """);
@@ -159,29 +157,29 @@ namespace FactoryGenerator
                                     [GeneratedCode("{{ToolName}}", "{{Version}}")]
                                     internal static class {{spec.ExtensionClassName}}
                                     {
-                                    {{RenderStaticMap(spec, specs, booleanIdentifiers, externalIdentifiers)}}
+                                    {{RenderStaticMap(spec, emit)}}
                                     }
                                     """);
             }
         }
 
         private static Dictionary<string, StaticExtensionSpec> BuildStaticExtensionSpecs(
-            Dictionary<string, List<InjectionData>> interfaceInjectors,
-            Dictionary<string, string> interfaceMemberNames,
-            HashSet<string> availableInterfaces,
-            IEnumerable<MapData> maps,
-            Dictionary<InjectionData, ConstructorData?> constructorCache)
+            InjectionAnalysis analysis, Dictionary<InjectionData, ConstructorData?> constructors)
         {
-            var specs = interfaceInjectors.ToDictionary(
-                pair => pair.Key,
-                pair => CreateDirectStaticExtensionSpec(pair.Key, pair.Value, interfaceMemberNames[pair.Key], availableInterfaces, interfaceInjectors, constructorCache),
-                StringComparer.Ordinal);
-
-            foreach (var map in maps)
+            var interfaceInjectors = analysis.InterfaceInjectors;
+            var specs = new Dictionary<string, StaticExtensionSpec>(StringComparer.Ordinal);
+            foreach (var pair in interfaceInjectors)
             {
-                var spec = new StaticExtensionSpec(map.ServiceTypeFullName, map.MemberName, map.MemberName + "Extensions", new List<InjectionData>(), map);
+                var spec = new StaticExtensionSpec(pair.Key, analysis.InterfaceMemberNames[pair.Key], pair.Value);
+                AddDirectRequirements(spec, analysis.AvailableInterfaceFullNames, interfaceInjectors, constructors);
+                specs[pair.Key] = spec;
+            }
+
+            foreach (var map in analysis.GeneratedMaps)
+            {
+                var spec = new StaticExtensionSpec(map.ServiceTypeFullName, map.MemberName, new List<InjectionData>(), map);
                 foreach (var entry in map.Entries.Where(entry => interfaceInjectors.ContainsKey(entry.ServiceTypeFullName)))
-                    AddDistinctDependency(spec.Dependencies, new StaticDependencyReference(entry.ServiceTypeFullName, false));
+                    AddDistinct(spec.Dependencies, entry.ServiceTypeFullName);
                 specs[map.ServiceTypeFullName] = spec;
             }
 
@@ -189,65 +187,49 @@ namespace FactoryGenerator
 
             foreach (var spec in specs.Values)
             {
-                var orderedBooleanKeys = spec.BooleanKeys.OrderBy(key => key, StringComparer.Ordinal).ToArray();
-                spec.BooleanKeys.Clear();
-                spec.BooleanKeys.AddRange(orderedBooleanKeys);
-
-                var orderedExternalParameters = spec.ExternalParameters
-                                                    .OrderBy(parameter => parameter.TypeFullName, StringComparer.Ordinal)
-                                                    .ToArray();
-                spec.ExternalParameters.Clear();
-                spec.ExternalParameters.AddRange(orderedExternalParameters);
+                spec.BooleanKeys.Sort(StringComparer.Ordinal);
+                spec.ExternalParameters.Sort((left, right) => string.CompareOrdinal(left.TypeFullName, right.TypeFullName));
             }
 
             return specs;
         }
 
-        private static StaticExtensionSpec CreateDirectStaticExtensionSpec(
-            string typeFullName,
-            List<InjectionData> possibilities,
-            string typeMemberName,
-            HashSet<string> availableInterfaces,
-            Dictionary<string, List<InjectionData>> interfaceInjectors,
-            Dictionary<InjectionData, ConstructorData?> constructorCache)
-        {
-            var spec = new StaticExtensionSpec(typeFullName, typeMemberName, typeMemberName + "Extensions", possibilities);
-            PopulateStaticExtensionDirectRequirements(spec, availableInterfaces, interfaceInjectors, constructorCache);
-            return spec;
-        }
-
-        private static void PopulateStaticExtensionDirectRequirements(
+        private static void AddDirectRequirements(
             StaticExtensionSpec spec,
             HashSet<string> availableInterfaces,
             Dictionary<string, List<InjectionData>> interfaceInjectors,
-            Dictionary<InjectionData, ConstructorData?> constructorCache)
+            Dictionary<InjectionData, ConstructorData?> constructors)
         {
-            foreach (var booleanKey in spec.Possibilities.Select(possibility => possibility.BooleanInjection?.Key).OfType<string>())
-                AddDistinctString(spec.BooleanKeys, booleanKey);
+            foreach (var possibility in spec.Possibilities)
+            {
+                if (possibility.BooleanKey is { } booleanKey)
+                    AddDistinct(spec.BooleanKeys, booleanKey);
+            }
 
             foreach (var possibility in spec.Possibilities)
             {
+                ImmutableArray<ParameterData> parameters;
                 if (possibility.Lambda is { } lambda)
                 {
                     if (interfaceInjectors.ContainsKey(lambda.ContainingTypeFullName))
-                        AddDistinctDependency(spec.Dependencies, new StaticDependencyReference(lambda.ContainingTypeFullName, false));
-
-                    foreach (var parameter in lambda.MethodParameters)
-                        AddStaticParameterRequirement(spec, parameter, availableInterfaces, interfaceInjectors);
-
+                        AddDistinct(spec.Dependencies, lambda.ContainingTypeFullName);
+                    parameters = lambda.MethodParameters;
+                }
+                else if (GetCachedBestConstructor(possibility, availableInterfaces, constructors) is { } constructor)
+                {
+                    parameters = constructor.Parameters;
+                }
+                else
+                {
                     continue;
                 }
 
-                var constructor = GetCachedBestConstructor(possibility, availableInterfaces, constructorCache);
-                if (constructor is null)
-                    continue;
-
-                foreach (var parameter in constructor.Parameters)
-                    AddStaticParameterRequirement(spec, parameter, availableInterfaces, interfaceInjectors);
+                foreach (var parameter in parameters)
+                    AddParameterRequirement(spec, parameter, availableInterfaces, interfaceInjectors);
             }
         }
 
-        private static void AddStaticParameterRequirement(
+        private static void AddParameterRequirement(
             StaticExtensionSpec spec,
             ParameterData parameter,
             HashSet<string> availableInterfaces,
@@ -256,42 +238,32 @@ namespace FactoryGenerator
             if (parameter.IsCollection)
             {
                 if (parameter.CollectionElementFullName is not null && interfaceInjectors.ContainsKey(parameter.CollectionElementFullName))
-                    AddDistinctDependency(spec.Dependencies, new StaticDependencyReference(parameter.CollectionElementFullName, true));
+                    AddDistinct(spec.Dependencies, parameter.CollectionElementFullName);
                 return;
             }
 
-            var typeLookup = parameter.IsNullable
-                                 ? parameter.TypeFullName.TrimEnd('?')
-                                 : parameter.TypeFullName;
-
-            if (availableInterfaces.Contains(typeLookup))
-            {
-                AddDistinctDependency(spec.Dependencies, new StaticDependencyReference(typeLookup, false));
-                return;
-            }
-
-            if (parameter.HasExplicitDefault || parameter.IsParams || parameter.IsNullable)
-                return;
-
-            AddDistinctParameter(spec.ExternalParameters, parameter);
+            if (availableInterfaces.Contains(parameter.LookupTypeName))
+                AddDistinct(spec.Dependencies, parameter.LookupTypeName);
+            else if (!parameter.HasExplicitDefault && !parameter.IsParams && !parameter.IsNullable)
+                AddDistinctParameter(spec.ExternalParameters, parameter);
         }
 
+        /// <summary>Copies every dependency's requirements into its dependents until nothing changes.</summary>
         private static void PropagateStaticExtensionRequirements(IReadOnlyDictionary<string, StaticExtensionSpec> specs)
         {
             bool changed;
             do
             {
                 changed = false;
-
                 foreach (var spec in specs.Values)
                 {
                     foreach (var dependency in spec.Dependencies)
                     {
-                        if (!specs.TryGetValue(dependency.TypeFullName, out var dependencySpec))
+                        if (!specs.TryGetValue(dependency, out var dependencySpec))
                             continue;
 
                         foreach (var booleanKey in dependencySpec.BooleanKeys)
-                            changed |= AddDistinctString(spec.BooleanKeys, booleanKey);
+                            changed |= AddDistinct(spec.BooleanKeys, booleanKey);
 
                         foreach (var externalParameter in dependencySpec.ExternalParameters)
                             changed |= AddDistinctParameter(spec.ExternalParameters, externalParameter);
@@ -300,7 +272,7 @@ namespace FactoryGenerator
             } while (changed);
         }
 
-        private static bool AddDistinctString(List<string> values, string value)
+        private static bool AddDistinct(List<string> values, string value)
         {
             if (values.Contains(value))
                 return false;
@@ -309,18 +281,10 @@ namespace FactoryGenerator
             return true;
         }
 
+        /// <summary>External values are resolved by type, so a spec holds at most one parameter per type.</summary>
         private static bool AddDistinctParameter(List<ParameterData> values, ParameterData value)
         {
             if (values.Any(parameter => parameter.TypeFullName == value.TypeFullName))
-                return false;
-
-            values.Add(value);
-            return true;
-        }
-
-        private static bool AddDistinctDependency(List<StaticDependencyReference> values, StaticDependencyReference value)
-        {
-            if (values.Any(existing => existing.TypeFullName == value.TypeFullName && existing.ResolveAll == value.ResolveAll))
                 return false;
 
             values.Add(value);
@@ -359,94 +323,70 @@ namespace FactoryGenerator
                                        });
         }
 
-        private static string BuildStaticExtensionClass(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, StaticExtensionSpec> specs,
-            HashSet<string> availableInterfaces,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers,
-            Dictionary<InjectionData, ConstructorData?> constructorCache)
+        private static string BuildStaticExtensionClass(StaticExtensionSpec spec, StaticEmitContext emit)
         {
             var parts = new List<string>
             {
-                BuildStaticResolveCoreMethod(spec, booleanIdentifiers, externalIdentifiers),
-                BuildStaticResolveAllCoreMethod(spec, booleanIdentifiers, externalIdentifiers)
+                BuildStaticResolveCoreMethod(spec, emit),
+                BuildStaticResolveAllCoreMethod(spec, emit)
             };
 
             foreach (var possibility in spec.Possibilities)
             {
-                parts.Add(BuildStaticResolveInjectionMethod(spec, possibility, booleanIdentifiers, externalIdentifiers));
-                parts.Add(BuildStaticCreateInjectionMethod(spec, possibility, specs, availableInterfaces, booleanIdentifiers, externalIdentifiers, constructorCache));
+                parts.Add(BuildStaticResolveInjectionMethod(spec, possibility, emit));
+                parts.Add(BuildStaticCreateInjectionMethod(spec, possibility, emit));
             }
 
             return string.Join("\n\n", parts);
         }
 
-        private static string BuildStaticPublicResolveMethods(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        private static string BuildStaticPublicResolveMethods(StaticExtensionSpec spec, StaticEmitContext emit)
         {
-            var runtimeDeclarations = BuildStaticRuntimeArgumentDeclarations(spec, booleanIdentifiers, externalIdentifiers);
-            var runtimeArguments = BuildStaticRuntimeArgumentValues(spec, booleanIdentifiers, externalIdentifiers);
-            var containerSignature = string.IsNullOrEmpty(runtimeDeclarations)
-                                         ? $"{ClassName}? container"
-                                         : $"{ClassName}? container, {runtimeDeclarations}";
-            var containerInvocation = string.IsNullOrEmpty(runtimeArguments)
-                                          ? "container, new StaticResolveState()"
-                                          : $"container, new StaticResolveState(), {runtimeArguments}";
+            var runtimeArguments = emit.RuntimeArguments(spec).ToList();
+            var declarations = string.Join(", ", runtimeArguments.Select(argument => $"{argument.Type} {argument.Name}"));
+            var values = string.Concat(runtimeArguments.Select(argument => ", " + argument.Name));
 
-            var methods = new List<string>
-            {
-                $@"        public static {spec.TypeFullName} Resolve({containerSignature})
+            var method = $@"        public static {spec.TypeFullName} Resolve({ClassName}? container{(declarations.Length > 0 ? ", " + declarations : string.Empty)})
         {{
-            return ResolveCore({containerInvocation});
-        }}"
-            };
+            return ResolveCore(container, new StaticResolveState(){values});
+        }}";
+            if (runtimeArguments.Count == 0)
+                return method;
 
-            if (!string.IsNullOrEmpty(runtimeDeclarations))
-            {
-                var nullInvocation = $"null, new StaticResolveState(), {runtimeArguments}";
-                methods.Add($@"        public static {spec.TypeFullName} Resolve({runtimeDeclarations})
+            return method + $@"
+
+        public static {spec.TypeFullName} Resolve({declarations})
         {{
-            return ResolveCore({nullInvocation});
-        }}");
-            }
-
-            return string.Join("\n\n", methods);
+            return ResolveCore(null, new StaticResolveState(){values});
+        }}";
         }
 
-        private static string BuildStaticResolveCoreMethod(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        private static string BuildStaticResolveCoreMethod(StaticExtensionSpec spec, StaticEmitContext emit)
         {
-            var parameterList = BuildStaticMethodParameterList(spec, booleanIdentifiers, externalIdentifiers, includeContainer: true, includeState: true);
-            var resolveExpression = BuildStaticResolveSelectionExpression(spec, booleanIdentifiers, externalIdentifiers);
+            var resolveExpression = BuildBooleanSelectionExpression(
+                spec.TypeFullName,
+                spec.Possibilities,
+                emit.BooleanIdentifiers,
+                possibility => StaticCall($"Resolve_{GetStaticInjectionHelperName(possibility)}", spec, emit));
 
-            return $@"    internal static {spec.TypeFullName} ResolveCore({parameterList})
+            return $@"    internal static {spec.TypeFullName} ResolveCore({BuildStaticMethodParameterList(spec, emit)})
     {{
         return {resolveExpression};
     }}";
         }
 
-        private static string BuildStaticResolveAllCoreMethod(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        private static string BuildStaticResolveAllCoreMethod(StaticExtensionSpec spec, StaticEmitContext emit)
         {
-            var parameterList = BuildStaticMethodParameterList(spec, booleanIdentifiers, externalIdentifiers, includeContainer: true, includeState: true);
             var resolveInvocations = spec.Possibilities
-                                         .Where(possibility => possibility.BooleanInjection == null)
-                                         .Select(possibility => BuildStaticResolveInjectionInvocation(spec, possibility, booleanIdentifiers, externalIdentifiers))
+                                         .Where(possibility => possibility.BooleanKey is null)
+                                         .Select(possibility => StaticCall($"Resolve_{GetStaticInjectionHelperName(possibility)}", spec, emit))
                                          .ToArray();
             var conditionalInvocations = spec.Possibilities
-                                             .Where(possibility => possibility.BooleanInjection is not null)
+                                             .Where(possibility => possibility.BooleanKey is not null)
                                              .Select(possibility =>
-                                                         $"            if ({booleanIdentifiers[possibility.BooleanInjection!.Key]}) source.Add({BuildStaticResolveInjectionInvocation(spec, possibility, booleanIdentifiers, externalIdentifiers)});")
-                                             .ToArray();
+                                                         $"            if ({emit.BooleanIdentifiers[possibility.BooleanKey!]}) source.Add({StaticCall($"Resolve_{GetStaticInjectionHelperName(possibility)}", spec, emit)});");
 
-            return $@"    internal static IEnumerable<{spec.TypeFullName}> ResolveAllCore({parameterList})
+            return $@"    internal static IEnumerable<{spec.TypeFullName}> ResolveAllCore({BuildStaticMethodParameterList(spec, emit)})
     {{
         if (!state.EnterCollection(""{spec.TypeFullName}""))
             return Array.Empty<{spec.TypeFullName}>();
@@ -485,181 +425,126 @@ namespace FactoryGenerator
     }}";
         }
 
-        private static string BuildStaticResolveInjectionMethod(
-            StaticExtensionSpec spec,
-            InjectionData injection,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        /// <summary>
+        /// <c>Resolve_X</c> applies the injection's lifetime: singletons and scoped instances are cached on the
+        /// container, and disposables are tracked by it. Without a container every call creates a new instance.
+        /// </summary>
+        private static string BuildStaticResolveInjectionMethod(StaticExtensionSpec spec, InjectionData injection, StaticEmitContext emit)
         {
             var helperName = GetStaticInjectionHelperName(injection);
-            var parameterList = BuildStaticMethodParameterList(spec, booleanIdentifiers, externalIdentifiers, includeContainer: true, includeState: true);
-            var createInvocation = BuildStaticCreateInjectionInvocation(spec, injection, booleanIdentifiers, externalIdentifiers);
+            var create = StaticCall($"Create_{helperName}", spec, emit);
+            var createWithoutContainer = StaticCall($"Create_{helperName}", spec, emit, containerExpression: "null");
             var tracksResolvedInstance = injection.Disposable || injection.AsyncDisposable;
 
+            string body;
             if (injection.Singleton || injection.Scoped)
             {
-                if (tracksResolvedInstance)
-                {
-                    return $@"    private static {injection.TypeFullName} Resolve_{helperName}({parameterList})
-    {{
-        if (container is not null)
-        {{
-            var cached = container.{injection.LazyFieldName};
-            if (cached is not null)
-                return cached;
-
-            lock (container.m_lock)
-            {{
-                cached = container.{injection.LazyFieldName};
-                if (cached is not null)
-                    return cached;
-
-                var value = {createInvocation};
+                var field = $"container.{injection.LazyFieldName}";
+                var store = tracksResolvedInstance
+                    ? $@"var value = {create};
                 container.TrackResolvedInstance(value);
-                container.{injection.LazyFieldName} = value;
-                return value;
-            }}
-        }}
-
-        return Create_{helperName}({BuildStaticInternalInvocationArguments(spec, booleanIdentifiers, externalIdentifiers, "null", "state")});
-    }}";
-                }
-
-                return $@"    private static {injection.TypeFullName} Resolve_{helperName}({parameterList})
-    {{
-        if (container is not null)
+                {field} = value;
+                return value;"
+                    : $"return {field} = {create};";
+                body = $@"        if (container is not null)
         {{
-            var cached = container.{injection.LazyFieldName};
+            var cached = {field};
             if (cached is not null)
                 return cached;
 
             lock (container.m_lock)
             {{
-                cached = container.{injection.LazyFieldName};
+                cached = {field};
                 if (cached is not null)
                     return cached;
 
-                return container.{injection.LazyFieldName} = {createInvocation};
+                {store}
             }}
         }}
 
-        return Create_{helperName}({BuildStaticInternalInvocationArguments(spec, booleanIdentifiers, externalIdentifiers, "null", "state")});
-    }}";
+        return {createWithoutContainer};";
             }
-
-            if (tracksResolvedInstance)
+            else if (tracksResolvedInstance)
             {
-                return $@"    private static {injection.TypeFullName} Resolve_{helperName}({parameterList})
-    {{
-        if (container is not null)
+                body = $@"        if (container is not null)
         {{
-            var value = {createInvocation};
+            var value = {create};
             container.TrackResolvedInstance(value);
             return value;
         }}
 
-        return Create_{helperName}({BuildStaticInternalInvocationArguments(spec, booleanIdentifiers, externalIdentifiers, "null", "state")});
-    }}";
+        return {createWithoutContainer};";
+            }
+            else
+            {
+                body = $"        return {create};";
             }
 
-            return $@"    private static {injection.TypeFullName} Resolve_{helperName}({parameterList})
+            return $@"    private static {injection.TypeFullName} Resolve_{helperName}({BuildStaticMethodParameterList(spec, emit)})
     {{
-        return {createInvocation};
+{body}
     }}";
         }
 
-        private static string BuildStaticCreateInjectionMethod(
-            StaticExtensionSpec spec,
-            InjectionData injection,
-            IReadOnlyDictionary<string, StaticExtensionSpec> specs,
-            HashSet<string> availableInterfaces,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers,
-            Dictionary<InjectionData, ConstructorData?> constructorCache)
+        private static string BuildStaticCreateInjectionMethod(StaticExtensionSpec spec, InjectionData injection, StaticEmitContext emit)
         {
-            var helperName = GetStaticInjectionHelperName(injection);
-            var parameterList = BuildStaticMethodParameterList(spec, booleanIdentifiers, externalIdentifiers, includeContainer: true, includeState: true);
-            var createExpression = BuildStaticCreateExpression(injection, specs, availableInterfaces, booleanIdentifiers, externalIdentifiers, constructorCache);
-            var returnStatement = createExpression.StartsWith("throw ", StringComparison.Ordinal)
-                                      ? createExpression + ";"
-                                      : "return " + createExpression + ";";
+            var createExpression = BuildStaticCreateExpression(injection, emit);
+            var statement = createExpression.StartsWith("throw ", StringComparison.Ordinal)
+                                ? createExpression + ";"
+                                : "return " + createExpression + ";";
 
-            return $@"    private static {injection.TypeFullName} Create_{helperName}({parameterList})
+            return $@"    private static {injection.TypeFullName} Create_{GetStaticInjectionHelperName(injection)}({BuildStaticMethodParameterList(spec, emit)})
     {{
-        {returnStatement}
+        {statement}
     }}";
         }
 
         /// <summary>
-        /// Looks up (or computes and caches) the best constructor for an injection. The
-        /// static-extensions pipeline needs this exact same, deterministic choice twice — once while
-        /// building each interface's <see cref="StaticExtensionSpec"/> (to discover its
-        /// external-parameter/boolean/dependency requirements, see
-        /// <see cref="PopulateStaticExtensionDirectRequirements"/>) and again while emitting the
-        /// <c>Create_X</c> method body (<see cref="BuildStaticCreateExpression"/>) — caching it here
-        /// avoids re-running <see cref="GetBestConstructor"/>'s per-constructor parameter analysis a
-        /// second time for the same injection. <c>missing</c>/<c>nullableDefaults</c> are unused by
-        /// either static-extensions call site (both only need the chosen constructor's parameter
-        /// list), so they aren't cached.
+        /// Looks up (or computes and caches) the best constructor for an injection. Spec building and code
+        /// emission both need the same choice, so it's selected only once per injection.
         /// </summary>
         private static ConstructorData? GetCachedBestConstructor(
             InjectionData injection,
             HashSet<string> availableInterfaces,
-            Dictionary<InjectionData, ConstructorData?> constructorCache)
+            Dictionary<InjectionData, ConstructorData?> constructors)
         {
-            if (constructorCache.TryGetValue(injection, out var cached))
-                return cached;
-
-            HashSet<ParameterData>? missing = null;
-            HashSet<ParameterData>? nullableDefaults = null;
-            var chosen = GetBestConstructor(injection, availableInterfaces, ref missing, ref nullableDefaults);
-            constructorCache[injection] = chosen;
-            return chosen;
+            if (!constructors.TryGetValue(injection, out var constructor))
+                constructors[injection] = constructor = GetBestConstructor(injection, availableInterfaces).Constructor;
+            return constructor;
         }
 
-        private static string BuildStaticCreateExpression(
-            InjectionData injection,
-            IReadOnlyDictionary<string, StaticExtensionSpec> specs,
-            HashSet<string> availableInterfaces,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers,
-            Dictionary<InjectionData, ConstructorData?> constructorCache)
+        private static string BuildStaticCreateExpression(InjectionData injection, StaticEmitContext emit)
         {
             if (injection.Lambda is LambdaData lambda)
             {
-                if (!specs.TryGetValue(lambda.ContainingTypeFullName, out var containingSpec))
+                if (!emit.Specs.TryGetValue(lambda.ContainingTypeFullName, out var containingSpec))
                     return BuildMissingImplementationExpression(lambda.ContainingTypeFullName);
 
-                var containingInvocation = BuildStaticResolveInvocation(containingSpec, "ResolveCore", booleanIdentifiers, externalIdentifiers);
+                var source = StaticCall(containingSpec.ExtensionClassName + ".ResolveCore", containingSpec, emit);
                 if (!lambda.IsMethod)
-                    return $"{containingInvocation}.{lambda.MemberName}";
+                    return $"{source}.{lambda.MemberName}";
 
-                var lambdaArguments = BuildStaticArgumentList(lambda.MethodParameters, specs, booleanIdentifiers, externalIdentifiers);
-                return $"{containingInvocation}.{GetLambdaMethodName(lambda)}({lambdaArguments})";
+                return $"{source}.{GetLambdaMethodName(lambda)}({BuildStaticArgumentList(lambda.MethodParameters, emit)})";
             }
 
-            var constructor = GetCachedBestConstructor(injection, availableInterfaces, constructorCache);
+            var constructor = emit.Constructor(injection);
             if (constructor is null)
                 return BuildMissingImplementationExpression(injection.TypeFullName);
 
-            var constructorArguments = BuildStaticArgumentList(constructor.Parameters, specs, booleanIdentifiers, externalIdentifiers);
-            return $"new {injection.TypeFullName}({constructorArguments})";
+            return $"new {injection.TypeFullName}({BuildStaticArgumentList(constructor.Parameters, emit)})";
         }
 
-        private static string BuildStaticArgumentList(
-            ImmutableArray<ParameterData> parameters,
-            IReadOnlyDictionary<string, StaticExtensionSpec> specs,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        private static string BuildStaticArgumentList(ImmutableArray<ParameterData> parameters, StaticEmitContext emit)
         {
             var arguments = new List<string>();
             var useNamedArguments = false;
 
             foreach (var parameter in parameters)
             {
-                var argumentExpression = BuildStaticArgumentExpression(parameter, specs, booleanIdentifiers, externalIdentifiers);
+                var argumentExpression = BuildStaticArgumentExpression(parameter, emit);
                 if (argumentExpression is null)
                 {
+                    // Skipped arguments shift every later argument's position, so name them from here on.
                     useNamedArguments = true;
                     continue;
                 }
@@ -672,34 +557,25 @@ namespace FactoryGenerator
             return string.Join(", ", arguments);
         }
 
-        private static string? BuildStaticArgumentExpression(
-            ParameterData parameter,
-            IReadOnlyDictionary<string, StaticExtensionSpec> specs,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        /// <summary>The argument passed for <paramref name="parameter"/>, or null to leave it to its default value.</summary>
+        private static string? BuildStaticArgumentExpression(ParameterData parameter, StaticEmitContext emit)
         {
             if (parameter.IsCollection && parameter.CollectionElementFullName is not null)
             {
-                if (!specs.TryGetValue(parameter.CollectionElementFullName, out var collectionSpec) || collectionSpec.Map is not null)
+                if (!emit.Specs.TryGetValue(parameter.CollectionElementFullName, out var collectionSpec) || collectionSpec.Map is not null)
                 {
                     var resolvedCollectionName = "resolvedCollection_" + parameter.Name;
                     var fallbackCollection = $@"container != null && container.TryResolve<IEnumerable<{parameter.CollectionElementFullName}>>(out var {resolvedCollectionName})
                     ? {resolvedCollectionName}!
                     : global::System.Array.Empty<{parameter.CollectionElementFullName}>()";
-                    return BuildStaticCollectionConversion(parameter, fallbackCollection);
+                    return ConvertCollection(parameter, fallbackCollection);
                 }
 
-                return BuildStaticCollectionConversion(
-                    parameter,
-                    BuildStaticResolveAllInvocation(collectionSpec, booleanIdentifiers, externalIdentifiers));
+                return ConvertCollection(parameter, StaticCall(collectionSpec.ExtensionClassName + ".ResolveAllCore", collectionSpec, emit));
             }
 
-            var typeLookup = parameter.IsNullable
-                                 ? parameter.TypeFullName.TrimEnd('?')
-                                 : parameter.TypeFullName;
-
-            if (specs.TryGetValue(typeLookup, out var dependencySpec))
-                return BuildStaticResolveInvocation(dependencySpec, "ResolveCore", booleanIdentifiers, externalIdentifiers);
+            if (emit.Specs.TryGetValue(parameter.LookupTypeName, out var dependencySpec))
+                return StaticCall(dependencySpec.ExtensionClassName + ".ResolveCore", dependencySpec, emit);
 
             if (parameter.HasExplicitDefault || parameter.IsParams)
                 return null;
@@ -707,140 +583,28 @@ namespace FactoryGenerator
             if (parameter.IsNullable)
                 return "null";
 
-            if (externalIdentifiers.TryGetValue(parameter.TypeFullName, out var identifier))
+            if (emit.ExternalIdentifiers.TryGetValue(parameter.TypeFullName, out var identifier))
                 return identifier;
 
             return BuildMissingImplementationExpression(parameter.TypeFullName);
         }
 
-        private static string BuildStaticCollectionConversion(ParameterData parameter, string sourceExpression)
-        {
-            if (!parameter.IsCollection)
-                return sourceExpression;
+        /// <summary>A call to a generated static method, forwarding the container, state and <paramref name="spec"/>'s runtime arguments.</summary>
+        private static string StaticCall(string method, StaticExtensionSpec spec, StaticEmitContext emit, string containerExpression = "container") =>
+            $"{method}({BuildStaticInvocationArguments(spec, emit, containerExpression, "state")})";
 
-            return parameter.CollectionKind switch
-            {
-                CollectionKind.Array => $"{sourceExpression}.ToArray()",
-                CollectionKind.List => $"{sourceExpression}.ToList()",
-                CollectionKind.ImmutableArray => $"global::System.Collections.Immutable.ImmutableArray.CreateRange({sourceExpression})",
-                CollectionKind.ReadOnlySpan => $"new global::System.ReadOnlySpan<{parameter.CollectionElementFullName}>({sourceExpression}.ToArray())",
-                _ => sourceExpression
-            };
-        }
+        private static string BuildStaticInvocationArguments(StaticExtensionSpec spec, StaticEmitContext emit, string containerExpression, string stateExpression) =>
+            string.Join(", ", new[] {containerExpression, stateExpression}.Concat(emit.RuntimeArguments(spec).Select(argument => argument.Name)));
 
-        private static string BuildStaticResolveInvocation(
-            StaticExtensionSpec spec,
-            string methodName,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
-        {
-            return $"{spec.ExtensionClassName}.{methodName}({BuildStaticInternalInvocationArguments(spec, booleanIdentifiers, externalIdentifiers, "container", "state")})";
-        }
-
-        private static string BuildStaticResolveAllInvocation(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
-        {
-            return $"{spec.ExtensionClassName}.ResolveAllCore({BuildStaticInternalInvocationArguments(spec, booleanIdentifiers, externalIdentifiers, "container", "state")})";
-        }
-
-        private static string BuildStaticResolveSelectionExpression(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
-        {
-            return BuildBooleanSelectionExpression(
-                spec.TypeFullName,
-                spec.Possibilities,
-                booleanIdentifiers,
-                possibility => BuildStaticResolveInjectionInvocation(spec, possibility, booleanIdentifiers, externalIdentifiers));
-        }
-
-        private static string BuildStaticResolveInjectionInvocation(
-            StaticExtensionSpec spec,
-            InjectionData injection,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
-        {
-            return $"Resolve_{GetStaticInjectionHelperName(injection)}({BuildStaticInternalInvocationArguments(spec, booleanIdentifiers, externalIdentifiers, "container", "state")})";
-        }
-
-        private static string BuildStaticCreateInjectionInvocation(
-            StaticExtensionSpec spec,
-            InjectionData injection,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
-        {
-            return $"Create_{GetStaticInjectionHelperName(injection)}({BuildStaticInternalInvocationArguments(spec, booleanIdentifiers, externalIdentifiers, "container", "state")})";
-        }
-
-        private static string BuildStaticMethodParameterList(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers,
-            bool includeContainer,
-            bool includeState)
-        {
-            var parts = new List<string>();
-            if (includeContainer)
-                parts.Add($"{ClassName}? container");
-            if (includeState)
-                parts.Add("StaticResolveState state");
-
-            var runtimeDeclarations = BuildStaticRuntimeArgumentDeclarations(spec, booleanIdentifiers, externalIdentifiers);
-            if (!string.IsNullOrEmpty(runtimeDeclarations))
-                parts.Add(runtimeDeclarations);
-
-            return string.Join(", ", parts);
-        }
-
-        private static string BuildStaticRuntimeArgumentDeclarations(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
-        {
-            var parts = spec.BooleanKeys.Select(key => $"bool {booleanIdentifiers[key]}")
-                            .Concat(spec.ExternalParameters.Select(parameter => $"{parameter.TypeFullName} {externalIdentifiers[parameter.TypeFullName]}"))
-                            .ToArray();
-
-            return string.Join(", ", parts);
-        }
-
-        private static string BuildStaticRuntimeArgumentValues(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
-        {
-            var parts = spec.BooleanKeys.Select(key => booleanIdentifiers[key])
-                            .Concat(spec.ExternalParameters.Select(parameter => externalIdentifiers[parameter.TypeFullName]))
-                            .ToArray();
-
-            return string.Join(", ", parts);
-        }
-
-        private static string BuildStaticInternalInvocationArguments(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers,
-            string containerExpression,
-            string stateExpression)
-        {
-            var runtimeValues = BuildStaticRuntimeArgumentValues(spec, booleanIdentifiers, externalIdentifiers);
-            if (string.IsNullOrEmpty(runtimeValues))
-                return $"{containerExpression}, {stateExpression}";
-
-            return $"{containerExpression}, {stateExpression}, {runtimeValues}";
-        }
-
+        private static string BuildStaticMethodParameterList(StaticExtensionSpec spec, StaticEmitContext emit) =>
+            string.Join(", ", new[] {$"{ClassName}? container", "StaticResolveState state"}
+                                  .Concat(emit.RuntimeArguments(spec).Select(argument => $"{argument.Type} {argument.Name}")));
 
         private static string GetStaticInjectionHelperName(InjectionData injection)
         {
-            if (injection.Lambda is null)
-                return injection.TypeMemberName;
-
-            var containingType = injection.Lambda.ContainingTypeMemberName.Replace("()", string.Empty);
-            return $"{containingType}_{injection.Lambda.MemberName}_{injection.TypeMemberName}";
+            return injection.Lambda is null
+                ? injection.TypeMemberName
+                : $"{injection.Lambda.ContainingTypeMemberName}_{injection.Lambda.MemberName}_{injection.TypeMemberName}";
         }
     }
 }

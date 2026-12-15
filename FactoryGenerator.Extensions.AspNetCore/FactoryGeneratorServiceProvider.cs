@@ -52,12 +52,5 @@ internal sealed class FactoryGeneratorServiceProvider : IServiceProvider, ISuppo
         _scope.Dispose();
     }
 
-    public ValueTask DisposeAsync()
-    {
-        if (_scope is IAsyncDisposable asyncDisposable)
-            return asyncDisposable.DisposeAsync();
-
-        _scope.Dispose();
-        return default;
-    }
+    public ValueTask DisposeAsync() => _scope.DisposeAsync();
 }
