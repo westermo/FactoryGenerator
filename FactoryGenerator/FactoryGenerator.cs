@@ -1,28 +1,28 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
+using System;
 using System.Reflection;
-using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace FactoryGenerator
 {
-    public class LoggingOptions : IEquatable<LoggingOptions>
+    public sealed class LoggingOptions : IEquatable<LoggingOptions>
     {
-        public LogLevel LogLevel { get; set; }
-        public string? FileName { get; set; }
+        public LoggingOptions(LogLevel logLevel, string fileName)
+        {
+            LogLevel = logLevel;
+            FileName = fileName;
+        }
+
+        public LogLevel LogLevel { get; }
+        public string FileName { get; }
 
         public bool Equals(LoggingOptions? other) =>
             other is not null && LogLevel == other.LogLevel && string.Equals(FileName, other.FileName, StringComparison.Ordinal);
 
         public override bool Equals(object? obj) => Equals(obj as LoggingOptions);
 
-        public override int GetHashCode() => ((int)LogLevel * 397) ^ (FileName == null ? 0 : StringComparer.Ordinal.GetHashCode(FileName));
+        public override int GetHashCode() => ((int)LogLevel * 397) ^ StringComparer.Ordinal.GetHashCode(FileName);
     }
 
     [Generator]
@@ -31,38 +31,40 @@ namespace FactoryGenerator
         private const string ToolName = nameof(FactoryGenerator);
         private static readonly string Version = GetToolVersion();
 
+        private const string ClassName = "DependencyInjectionContainer";
+        private const string LifetimeName = "LifetimeScope";
+
+        /// <summary>External parameters of exactly this type receive the resolving container itself.</summary>
+        private const string ContainerInterfaceName = "FactoryGenerator.IContainer";
+
         internal const string ScanStepName = "Scan";
         internal const string AnalysisStepName = "Analysis";
 
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
-            var logProvider = SetupLog(context);
-
             // The compilation is only touched in the scan step, which reduces it to an equatable,
-            // symbol-free snapshot. Every later step (ordering, indexing, code emission) is keyed
-            // on that snapshot, so edits that don't change the set of injections — the common case
-            // while typing — are served from the incremental cache instead of regenerating code.
+            // symbol-free snapshot. Every later step is keyed on that snapshot, so edits that don't
+            // change the set of injections — the common case while typing — are served from cache.
             var scan = context.CompilationProvider
                 .Select(static (compilation, token) => ScanCompilation(compilation, token))
                 .WithTrackingName(ScanStepName);
 
-            // Ordering + interface-indexing is identical work for both consumers below (the
-            // dictionary-based container and the static-extensions generator). Computing it once
-            // here means it's derived exactly once per scan result instead of once per consumer —
-            // see InjectionAnalysis/BuildInjectionAnalysis in FactoryGenerator.InjectionOrdering.cs.
+            // Ordering and interface indexing are shared by both outputs below, so derive them once.
             var analysis = scan
-                .Select(static (result, token) => BuildInjectionAnalysis(result, token))
+                .Select(static (result, token) => new InjectionAnalysis(result, token))
                 .WithTrackingName(AnalysisStepName);
 
-            var combined = analysis.Combine(logProvider);
-            context.RegisterSourceOutput(combined, MakeAutofacModule);
+            var logOptions = context.AnalyzerConfigOptionsProvider.Select(static (provider, _) => GetLoggingOptions(provider));
+            context.RegisterSourceOutput(analysis.Combine(logOptions), static (spc, data) => GenerateContainer(spc, data.Left, data.Right));
 
-            var supportsStaticExtensions = context.ParseOptionsProvider.Select(IsAtLeastCSharp14);
-            var emitStaticExtensions = context.AnalyzerConfigOptionsProvider.Select(GetEmitStaticExtensions);
-            var staticExtensionsEnabled = supportsStaticExtensions.Combine(emitStaticExtensions)
+            var staticExtensionsEnabled = context.ParseOptionsProvider.Select(IsAtLeastCSharp14)
+                .Combine(context.AnalyzerConfigOptionsProvider.Select(GetEmitStaticExtensions))
                 .Select(static (pair, _) => pair.Left && pair.Right);
-            var extensionData = analysis.Combine(staticExtensionsEnabled);
-            context.RegisterSourceOutput(extensionData, MakeStaticExtensions);
+            context.RegisterSourceOutput(analysis.Combine(staticExtensionsEnabled), static (spc, data) =>
+            {
+                if (data.Right)
+                    ReportingDiagnostics(spc, () => GenerateStaticExtensions(data.Left, spc));
+            });
         }
 
         private static string GetToolVersion()
@@ -78,43 +80,35 @@ namespace FactoryGenerator
             return assembly.GetName().Version?.ToString() ?? "0.0.0";
         }
 
-        private IncrementalValueProvider<LoggingOptions?> SetupLog(IncrementalGeneratorInitializationContext context)
+        private static LoggingOptions? GetLoggingOptions(AnalyzerConfigOptionsProvider provider)
         {
-            return context.AnalyzerConfigOptionsProvider.Select(LogOptionsProvider);
+            if (!provider.GlobalOptions.TryGetValue($"build_property.{nameof(FactoryGenerator)}_FileName", out var fileName)) return null;
+            if (!provider.GlobalOptions.TryGetValue($"build_property.{nameof(FactoryGenerator)}_LogLevel", out var logLevel)) return null;
+            if (!Enum.TryParse<LogLevel>(logLevel, out var level)) return null;
+            return new LoggingOptions(level, fileName);
         }
 
-        private LoggingOptions? LogOptionsProvider(AnalyzerConfigOptionsProvider provider, CancellationToken token)
+        private static void GenerateContainer(SourceProductionContext context, InjectionAnalysis analysis, LoggingOptions? logOptions)
         {
-            if (!provider.GlobalOptions.TryGetValue($"build_property.{nameof(FactoryGenerator)}_FileName", out var fileName)) return default;
-            if (!provider.GlobalOptions.TryGetValue($"build_property.{nameof(FactoryGenerator)}_LogLevel", out var logLevel)) return default;
-            if (!Enum.TryParse<LogLevel>(logLevel, out var level)) return default;
-            return new LoggingOptions
-            {
-                FileName = fileName,
-                LogLevel = level
-            };
-        }
-
-        private void MakeAutofacModule(SourceProductionContext context,
-                                       (InjectionAnalysis Analysis, LoggingOptions? Log) data)
-        {
-            var analysis = data.Analysis;
-            var log = data.Log?.FileName == null ? NullLogger.Instance : new Logger(data.Log.FileName, data.Log.LogLevel);
+            var log = logOptions is null ? NullLogger.Instance : new Logger(logOptions.FileName, logOptions.LogLevel);
 
             foreach (var injection in analysis.Ordered)
                 log.Log(LogLevel.Debug, $"Traversing {injection.Name} from {injection.AssemblyName} with priority {injection.AssemblyPriority}");
 
+            ReportingDiagnostics(context, () => GenerateCode(analysis, log, context));
+        }
+
+        /// <summary>Reports invalid user input raised during generation as a compiler diagnostic.</summary>
+        private static void ReportingDiagnostics(SourceProductionContext context, Action generate)
+        {
             try
             {
-                GenerateCode(analysis, analysis.AssemblyName, log, context);
+                generate();
             }
             catch (GeneratorDiagnosticException e)
             {
                 context.ReportDiagnostic(e.ToDiagnostic());
             }
         }
-
-        private const string ClassName = "DependencyInjectionContainer";
-        private const string LifetimeName = "LifetimeScope";
     }
 }

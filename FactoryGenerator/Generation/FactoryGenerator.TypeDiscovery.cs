@@ -1,230 +1,201 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace FactoryGenerator
 {
     /// <summary>
-    /// Discovers candidate types for injection. Scopes the scan to the small set of assemblies
-    /// that can actually declare a FactoryGenerator attribute, instead of the compilation's full
-    /// merged global namespace (which otherwise includes the entire referenced BCL).
+    /// The scan step: the only pipeline stage that touches the <see cref="Compilation"/>. It discovers
+    /// injections and reduces them to plain, equatable data (see <see cref="InjectionScanResult"/>).
     /// </summary>
     public partial class FactoryGenerator
     {
         /// <summary>
-        /// The name of the assembly that declares the FactoryGenerator marker attributes
-        /// (<c>[Inject]</c>, <c>[Singleton]</c>, ...). Applying any of those attributes to a type,
-        /// method, or property requires the containing assembly to (directly or transitively)
-        /// reference this assembly, which lets us narrow the type-discovery scan below.
+        /// The assembly that declares the marker attributes. Applying any of them requires the containing
+        /// assembly to (transitively) reference it, which lets the scan skip every other assembly.
         /// </summary>
         private const string AttributesAssemblyName = "FactoryGenerator.Attributes";
 
+        private const string AttributesNamespace = "FactoryGenerator.Attributes";
+
         /// <summary>
-        /// Scope used by <see cref="FindMethods"/> to discover candidate types. When
-        /// <see cref="RelevantAssemblies"/> is non-empty, only those assemblies' own type trees are
-        /// scanned. Otherwise (the <see cref="AttributesAssemblyName"/> assembly could not be located
-        /// in the reference graph) we conservatively fall back to <see cref="GlobalNamespace"/>, which
-        /// mirrors the original, unscoped behavior.
+        /// The fully symbol-free result of scanning a <see cref="Compilation"/>: the discovered injections
+        /// (in discovery order), the requested maps, the compiling assembly's name, and each injection
+        /// assembly's reference-graph distance from it. Because it is value-equatable, Roslyn can cache
+        /// every downstream stage whenever an edit doesn't change it.
         /// </summary>
-        private readonly struct InjectionScanScope
+        private sealed class InjectionScanResult : IEquatable<InjectionScanResult>
         {
-            public InjectionScanScope(INamespaceSymbol globalNamespace, ImmutableArray<IAssemblySymbol> relevantAssemblies)
+            public InjectionScanResult(ImmutableArray<InjectionData> rawInjections,
+                                       ImmutableArray<MapData> maps,
+                                       string assemblyName,
+                                       ImmutableArray<KeyValuePair<string, int>> assemblyDistances)
             {
-                GlobalNamespace = globalNamespace;
-                RelevantAssemblies = relevantAssemblies;
+                RawInjections = rawInjections;
+                Maps = maps;
+                AssemblyName = assemblyName;
+                AssemblyDistances = assemblyDistances;
             }
 
-            public INamespaceSymbol GlobalNamespace { get; }
-            public ImmutableArray<IAssemblySymbol> RelevantAssemblies { get; }
+            public ImmutableArray<InjectionData> RawInjections { get; }
+            public ImmutableArray<MapData> Maps { get; }
+            public string AssemblyName { get; }
+
+            /// <summary>Assembly name → reference distance from the compiling assembly, sorted by name.</summary>
+            public ImmutableArray<KeyValuePair<string, int>> AssemblyDistances { get; }
+
+            public bool Equals(InjectionScanResult? other)
+            {
+                if (other is null) return false;
+                if (ReferenceEquals(this, other)) return true;
+                return AssemblyName == other.AssemblyName
+                    && RawInjections.SequenceEqual(other.RawInjections)
+                    && Maps.SequenceEqual(other.Maps)
+                    && AssemblyDistances.SequenceEqual(other.AssemblyDistances);
+            }
+
+            public override bool Equals(object? obj) => obj is InjectionScanResult other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                var hash = (AssemblyName.GetHashCode() * 397) ^ RawInjections.Length;
+                foreach (var injection in RawInjections)
+                    hash = (hash * 397) ^ injection.GetHashCode();
+                return hash;
+            }
         }
 
-        private static InjectionScanScope GetInjectionScanScope(Compilation compilation, CancellationToken token)
+        private static InjectionScanResult ScanCompilation(Compilation compilation, CancellationToken token)
         {
-            return new InjectionScanScope(compilation.GlobalNamespace, GetRelevantAssemblies(compilation, token));
+            var (relevantAssemblies, distances) = AnalyzeReferenceGraph(compilation, token);
+            var candidates = relevantAssemblies.IsEmpty
+                ? SymbolUtility.GetAllTypes(compilation.GlobalNamespace)
+                : relevantAssemblies.SelectMany(assembly => SymbolUtility.GetAllTypes(assembly.GlobalNamespace));
+
+            var discovered = ExpandGenericFactories(FindInjections(candidates, token).ToList(), compilation, token);
+            var maps = DiscoverMaps(discovered, compilation, token);
+            var rawInjections = discovered.Select(injection => injection.Data!).ToImmutableArray();
+            token.ThrowIfCancellationRequested();
+
+            var injectionAssemblies = new HashSet<string>(rawInjections.Select(injection => injection.AssemblyName), StringComparer.Ordinal);
+            var injectionDistances = distances
+                .Where(pair => injectionAssemblies.Contains(pair.Key))
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .ToImmutableArray();
+            return new InjectionScanResult(rawInjections, maps, compilation.Assembly.Name, injectionDistances);
         }
 
         /// <summary>
-        /// A real-world compilation typically references the entire BCL (hundreds of assemblies,
-        /// tens of thousands of types) via <c>compilation.GlobalNamespace</c>, yet only assemblies that
-        /// can (transitively) reach <see cref="AttributesAssemblyName"/> are able to declare any
-        /// FactoryGenerator attribute at all — applying the attribute requires a reference to its
-        /// declaring assembly. We compute that small "relevant" subset up front so <see cref="FindMethods"/>
-        /// can scan each relevant assembly's own (unmerged) type tree instead of the merged global one.
+        /// Walks the reference graph once, breadth-first from the compiling assembly. Returns, in visiting order,
+        /// the assemblies that can (transitively) reach <see cref="AttributesAssemblyName"/> — the only ones able
+        /// to declare an injection — and each assembly name's shortest reference distance. A real compilation
+        /// references the whole BCL, so scanning only the relevant assemblies avoids tens of thousands of types.
+        /// The relevant set is empty when the attributes assembly isn't referenced, signalling a full scan.
         /// </summary>
-        private static ImmutableArray<IAssemblySymbol> GetRelevantAssemblies(Compilation compilation, CancellationToken token)
+        private static (ImmutableArray<IAssemblySymbol> RelevantAssemblies, Dictionary<string, int> Distances) AnalyzeReferenceGraph(
+            Compilation compilation, CancellationToken token)
         {
-            var allReachableAssemblies = new HashSet<IAssemblySymbol>(SymbolEqualityComparer.Default) { compilation.Assembly };
-            // Captured once per assembly during the BFS below and reused by CanReachAttributesAssembly,
-            // instead of calling GetReferencedAssemblies a second time per assembly during that check.
             var references = new Dictionary<IAssemblySymbol, IAssemblySymbol[]>(SymbolEqualityComparer.Default);
-            var toVisit = new Queue<IAssemblySymbol>();
-            toVisit.Enqueue(compilation.Assembly);
-            while (toVisit.Count > 0)
+            var distances = new Dictionary<string, int>(StringComparer.Ordinal);
+            var visited = new HashSet<IAssemblySymbol>(SymbolEqualityComparer.Default) { compilation.Assembly };
+            var queue = new Queue<(IAssemblySymbol Assembly, int Distance)>();
+            queue.Enqueue((compilation.Assembly, 0));
+            while (queue.Count > 0)
             {
                 token.ThrowIfCancellationRequested();
-                var current = toVisit.Dequeue();
-                var directReferences = GetReferencedAssemblies(current).ToArray();
-                references[current] = directReferences;
-                foreach (var referenced in directReferences)
+                var (assembly, distance) = queue.Dequeue();
+                // Breadth-first, so the first visit of a name is its shortest distance.
+                if (!distances.ContainsKey(assembly.Name))
+                    distances[assembly.Name] = distance;
+
+                var direct = assembly.Modules.SelectMany(module => module.ReferencedAssemblySymbols).ToArray();
+                references[assembly] = direct;
+                foreach (var referenced in direct)
                 {
-                    if (allReachableAssemblies.Add(referenced))
-                        toVisit.Enqueue(referenced);
+                    if (visited.Add(referenced))
+                        queue.Enqueue((referenced, distance + 1));
                 }
             }
 
-            var attributesAssemblies = allReachableAssemblies.Where(assembly => assembly.Name == AttributesAssemblyName).ToArray();
-            if (attributesAssemblies.Length == 0)
-                return ImmutableArray<IAssemblySymbol>.Empty; // Signals FindMethods to fall back to the unscoped scan.
+            if (!distances.ContainsKey(AttributesAssemblyName))
+                return (ImmutableArray<IAssemblySymbol>.Empty, distances);
 
             var canReachAttributes = new Dictionary<IAssemblySymbol, bool>(SymbolEqualityComparer.Default);
 
-            bool CanReachAttributesAssembly(IAssemblySymbol assembly)
+            bool CanReachAttributes(IAssemblySymbol assembly)
             {
                 if (canReachAttributes.TryGetValue(assembly, out var known))
                     return known;
 
-                canReachAttributes[assembly] = false; // Guards against re-entrancy; reference graphs are acyclic anyway.
-                if (Array.IndexOf(attributesAssemblies, assembly) >= 0)
-                    return canReachAttributes[assembly] = true;
-
-                foreach (var referenced in references[assembly])
-                {
-                    if (CanReachAttributesAssembly(referenced))
-                        return canReachAttributes[assembly] = true;
-                }
-
-                return false;
+                canReachAttributes[assembly] = false; // Guards against re-entrancy on malformed (cyclic) graphs.
+                return canReachAttributes[assembly] = assembly.Name == AttributesAssemblyName || references[assembly].Any(CanReachAttributes);
             }
 
-            var relevant = ImmutableArray.CreateBuilder<IAssemblySymbol>();
-            foreach (var assembly in allReachableAssemblies)
-            {
-                token.ThrowIfCancellationRequested();
-                if (CanReachAttributesAssembly(assembly))
-                    relevant.Add(assembly);
-            }
-
-            return relevant.ToImmutable();
+            return (references.Keys.Where(CanReachAttributes).ToImmutableArray(), distances);
         }
 
-        private static IEnumerable<INamedTypeSymbol> GetCandidateTypes(InjectionScanScope scope, CancellationToken token)
+        /// <summary>
+        /// Yields every injection declared by <paramref name="types"/>: injected types first, then their injected
+        /// methods, then properties. This order is observable — positional boolean constructor parameters follow it.
+        /// </summary>
+        private static IEnumerable<DiscoveredInjection> FindInjections(IEnumerable<INamedTypeSymbol> types, CancellationToken token)
         {
-            if (scope.RelevantAssemblies.IsDefaultOrEmpty)
-                return SymbolUtility.GetAllTypes(scope.GlobalNamespace);
-
-            return scope.RelevantAssemblies.SelectMany(assembly =>
-            {
-                token.ThrowIfCancellationRequested();
-                return SymbolUtility.GetAllTypes(assembly.GlobalNamespace);
-            });
-        }
-
-        private static IEnumerable<DiscoveredInjection> FindMethods(InjectionScanScope scope, CancellationToken token)
-        {
-            foreach (var type in GetCandidateTypes(scope, token))
+            foreach (var type in types)
             {
                 token.ThrowIfCancellationRequested();
                 if (type.TypeKind != TypeKind.Class && type.TypeKind != TypeKind.Interface) continue;
 
-                // Cheap, allocation-free match check first: the vast majority of scanned types have
-                // no FactoryGenerator attribute at all (directly or via an implemented interface), so
-                // avoid building the concatenated attribute array (Concat + ToImmutableArray) unless
-                // the type actually matches.
+                // Cheap check first: the vast majority of scanned types are not injected at all.
                 if (HasInjectionAttribute(type))
                 {
-                    var typeAttributes = type.GetAttributes().Concat(type.AllInterfaces.SelectMany(i => i.GetAttributes()))
-                                             .ToImmutableArray();
-                    var info = Injection.Create(type, typeAttributes, token, out var services);
-                    if (info is not null) yield return new DiscoveredInjection(type, info, services);
+                    var attributes = type.GetAttributes().AddRange(type.AllInterfaces.SelectMany(i => i.GetAttributes()));
+                    if (Discover(type, attributes, token) is { } injection) yield return injection;
                 }
 
-                // Single pass over the member list instead of two separate GetMembers().OfType<>().Where()
-                // LINQ chains. Matches are buffered per member kind and yielded methods-then-properties
-                // below to preserve today's exact discovery order (positional boolean constructor
-                // parameters depend on it).
-                List<(IMethodSymbol Method, ImmutableArray<AttributeData> Attributes)>? methodMatches = null;
-                List<(IPropertySymbol Property, ImmutableArray<AttributeData> Attributes)>? propertyMatches = null;
-                foreach (var member in type.GetMembers())
+                var members = type.GetMembers();
+                foreach (var method in members.OfType<IMethodSymbol>())
                 {
-                    if (member.DeclaredAccessibility != Accessibility.Public) continue;
-                    switch (member)
-                    {
-                        case IMethodSymbol method:
-                        {
-                            var attributes = method.GetAttributes();
-                            if (attributes.Any(IsInjection))
-                                (methodMatches ??= new List<(IMethodSymbol, ImmutableArray<AttributeData>)>()).Add((method, attributes));
-                            break;
-                        }
-                        case IPropertySymbol property:
-                        {
-                            var attributes = property.GetAttributes();
-                            if (attributes.Any(IsInjection))
-                                (propertyMatches ??= new List<(IPropertySymbol, ImmutableArray<AttributeData>)>()).Add((property, attributes));
-                            break;
-                        }
-                    }
+                    if (!TryGetInjectionAttributes(method, out var attributes)) continue;
+
+                    // Open generic factories are templates, specialized per closed type in ExpandGenericFactories.
+                    if (Injection.IsOpenGenericMethod(method))
+                        yield return new DiscoveredInjection(method, null, ImmutableArray<INamedTypeSymbol>.Empty);
+                    else if (Discover(method, attributes, token) is { } injection)
+                        yield return injection;
                 }
 
-                if (methodMatches is not null)
+                foreach (var property in members.OfType<IPropertySymbol>())
                 {
-                    foreach (var (method, attributes) in methodMatches)
-                    {
-                        // Open generic factories are templates: they're specialized per closed type in
-                        // ExpandGenericFactories rather than registered as-is.
-                        if (Injection.IsOpenGenericMethod(method))
-                        {
-                            yield return new DiscoveredInjection(method, null, ImmutableArray<INamedTypeSymbol>.Empty);
-                            continue;
-                        }
-
-                        var info = Injection.Create(method, attributes, token, out var services);
-                        if (info is not null) yield return new DiscoveredInjection(method, info, services);
-                    }
-                }
-
-                if (propertyMatches is not null)
-                {
-                    foreach (var (property, attributes) in propertyMatches)
-                    {
-                        var info = Injection.Create(property, attributes, token, out var services);
-                        if (info is not null) yield return new DiscoveredInjection(property, info, services);
-                    }
+                    if (TryGetInjectionAttributes(property, out var attributes) && Discover(property, attributes, token) is { } injection)
+                        yield return injection;
                 }
             }
+        }
 
-            bool IsInjection(AttributeData attribute)
-            {
-                var attributeClass = attribute.AttributeClass;
-                return attributeClass is not null &&
-                       attributeClass.Name.Contains("Inject") &&
-                       attributeClass.ContainingNamespace?.ToDisplayString() == "FactoryGenerator.Attributes";
-            }
+        private static DiscoveredInjection? Discover(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token)
+        {
+            var data = Injection.Create(symbol, attributes, token, out var services);
+            return data is null ? null : new DiscoveredInjection(symbol, data, services);
+        }
 
-            bool HasInjectionAttribute(INamedTypeSymbol type)
-            {
-                foreach (var attribute in type.GetAttributes())
-                {
-                    if (IsInjection(attribute)) return true;
-                }
+        private static bool TryGetInjectionAttributes(ISymbol member, out ImmutableArray<AttributeData> attributes)
+        {
+            attributes = member.DeclaredAccessibility == Accessibility.Public ? member.GetAttributes() : ImmutableArray<AttributeData>.Empty;
+            return attributes.Any(IsInjection);
+        }
 
-                foreach (var iface in type.AllInterfaces)
-                {
-                    foreach (var attribute in iface.GetAttributes())
-                    {
-                        if (IsInjection(attribute)) return true;
-                    }
-                }
+        private static bool HasInjectionAttribute(INamedTypeSymbol type) =>
+            type.GetAttributes().Any(IsInjection) || type.AllInterfaces.Any(iface => iface.GetAttributes().Any(IsInjection));
 
-                return false;
-            }
+        private static bool IsInjection(AttributeData attribute)
+        {
+            var attributeClass = attribute.AttributeClass;
+            return attributeClass is not null
+                   && attributeClass.Name.Contains("Inject")
+                   && attributeClass.ContainingNamespace?.ToDisplayString() == AttributesNamespace;
         }
     }
 }

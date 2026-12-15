@@ -15,7 +15,7 @@
         the FactoryGenerator analyzer registered, on top of that project's own direct reference —
         two separate <Analyzer> items loading the same generator type for one compilation. Roslyn
         does not deduplicate across such items, so both instances independently try to add the
-        same generated-source hint names (e.g. "FactoryGenerator.Declarations/{member}.g.cs"),
+        same generated-source hint names (e.g. "FactoryGenerator.DependencyInjectionContainer/Declarations.g.cs"),
         and the second AddSource call throws ArgumentException("...must be unique within a
         generator"), aborting the whole generator run for that compilation with zero output.
         DevelopmentDependency=true is the standard, documented fix for Roslyn analyzer/source

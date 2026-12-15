@@ -77,7 +77,7 @@ namespace FactoryGenerator
                 ? families[0]
                     .Select(service => new MapEntry(
                         service.TypeArguments[0].ToString(),
-                        SymbolUtility.MemberName(service.TypeArguments[0]).Replace("()", string.Empty),
+                        SymbolUtility.MemberName(service.TypeArguments[0]),
                         service.ToString()))
                     .OrderBy(entry => entry.KeyTypeFullName, StringComparer.Ordinal)
                     .ToImmutableArray()
@@ -85,7 +85,7 @@ namespace FactoryGenerator
 
             return new MapData(
                 request.ToString(),
-                SymbolUtility.MemberName(request).Replace("()", string.Empty),
+                SymbolUtility.MemberName(request),
                 keyType.ToString(),
                 resultType.ToString(),
                 entries,
@@ -118,7 +118,7 @@ namespace FactoryGenerator
                                  ?? ImmutableArray<ParameterData>.Empty;
                 foreach (var parameter in parameters)
                 {
-                    if (!ambiguous.TryGetValue(parameter.TypeFullName.TrimEnd('?'), out var map))
+                    if (!ambiguous.TryGetValue(parameter.LookupTypeName, out var map))
                         continue;
 
                     throw new GeneratorDiagnosticException(AmbiguousMap,
@@ -186,22 +186,16 @@ public partial class {ClassName}
                 $"container.{analysis.InterfaceMemberNames[entry.ServiceTypeFullName]}()");
         }
 
-        private static string RenderStaticMap(
-            StaticExtensionSpec spec,
-            IReadOnlyDictionary<string, StaticExtensionSpec> specs,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        private static string RenderStaticMap(StaticExtensionSpec spec, StaticEmitContext emit)
         {
             var map = spec.Map!;
-            var runtimeArguments = spec.BooleanKeys.Select(key => (Type: "bool", Name: booleanIdentifiers[key]))
-                                       .Concat(spec.ExternalParameters.Select(parameter => (Type: parameter.TypeFullName, Name: externalIdentifiers[parameter.TypeFullName])))
-                                       .ToList();
+            var runtimeArguments = emit.RuntimeArguments(spec).ToList();
             // Without runtime inputs, the container's own cached map resolves exactly the same graph.
             var creation = runtimeArguments.Count == 0
                 ? $"container is not null ? container.{map.MemberName}() : new Map(null)"
                 : $"new Map(container, {string.Join(", ", runtimeArguments.Select(argument => argument.Name))})";
 
-            return $@"    internal static {map.ServiceTypeFullName} ResolveCore({BuildStaticMethodParameterList(spec, booleanIdentifiers, externalIdentifiers, includeContainer: true, includeState: true)})
+            return $@"    internal static {map.ServiceTypeFullName} ResolveCore({BuildStaticMethodParameterList(spec, emit)})
         => {creation};
 
     private sealed class Map : {map.ServiceTypeFullName}
@@ -213,23 +207,19 @@ public partial class {ClassName}
             this.container = container;{string.Concat(runtimeArguments.Select(argument => $"\n            this.{argument.Name} = {argument.Name};"))}
         }}
 
-{RenderMapMembers(map, entry => ResolveStaticMapEntry(entry, specs, booleanIdentifiers, externalIdentifiers), "container")}
+{RenderMapMembers(map, entry => ResolveStaticMapEntry(entry, emit), "container")}
     }}";
         }
 
-        private static string? ResolveStaticMapEntry(
-            MapEntry entry,
-            IReadOnlyDictionary<string, StaticExtensionSpec> specs,
-            IReadOnlyDictionary<string, string> booleanIdentifiers,
-            IReadOnlyDictionary<string, string> externalIdentifiers)
+        private static string? ResolveStaticMapEntry(MapEntry entry, StaticEmitContext emit)
         {
-            if (!specs.TryGetValue(entry.ServiceTypeFullName, out var serviceSpec))
+            if (!emit.Specs.TryGetValue(entry.ServiceTypeFullName, out var serviceSpec))
                 return null;
 
-            var arguments = BuildStaticInternalInvocationArguments(serviceSpec, booleanIdentifiers, externalIdentifiers, "container", "new StaticResolveState()");
+            var arguments = BuildStaticInvocationArguments(serviceSpec, emit, "container", "new StaticResolveState()");
             return WhenAvailable(
                 serviceSpec.Possibilities,
-                key => booleanIdentifiers[key],
+                key => emit.BooleanIdentifiers[key],
                 $"{serviceSpec.ExtensionClassName}.ResolveCore({arguments})");
         }
 
@@ -239,10 +229,10 @@ public partial class {ClassName}
         /// </summary>
         private static string WhenAvailable(IReadOnlyList<InjectionData> possibilities, Func<string, string> booleanExpression, string resolve)
         {
-            if (possibilities.Any(possibility => possibility.BooleanInjection is null))
+            if (possibilities.Any(possibility => possibility.BooleanKey is null))
                 return resolve;
 
-            var condition = string.Join(" || ", possibilities.Select(possibility => possibility.BooleanInjection!.Key)
+            var condition = string.Join(" || ", possibilities.Select(possibility => possibility.BooleanKey!)
                                                             .Distinct()
                                                             .Select(booleanExpression));
             return $"({condition}) ? {resolve} : null";

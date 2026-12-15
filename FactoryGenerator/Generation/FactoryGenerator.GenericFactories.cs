@@ -99,7 +99,7 @@ namespace FactoryGenerator
         }
 
         /// <summary>
-        /// Mirrors the parameters <see cref="Injection.Create(ISymbol, ImmutableArray{AttributeData}, CancellationToken)"/>
+        /// Mirrors the parameters <see cref="Injection.Create"/>
         /// extracts: constructor parameters for types, method parameters for factory methods, nothing for properties.
         /// </summary>
         private static IEnumerable<IParameterSymbol> GetInjectedParameters(ISymbol symbol) => symbol switch

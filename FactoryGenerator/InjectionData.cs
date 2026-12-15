@@ -9,7 +9,7 @@ namespace FactoryGenerator
     public sealed class InjectionData : IEquatable<InjectionData>
     {
         public string TypeFullName { get; }
-        public string TypeMemberName { get; }   // MemberName(type) without "()"
+        public string TypeMemberName { get; }
         public string AssemblyName { get; }
         public int AssemblyPriority { get; }
         public ImmutableArray<string> InterfaceFullNames { get; }
@@ -18,11 +18,12 @@ namespace FactoryGenerator
         public bool Scoped { get; }
         public bool Disposable { get; }
         public bool AsyncDisposable { get; }
-        public BooleanInjection? BooleanInjection { get; }
+        /// <summary>The <c>[Boolean]</c> key gating this injection, or null when it is unconditional.</summary>
+        public string? BooleanKey { get; }
         public ImmutableArray<ConstructorData> Constructors { get; }
         public LambdaData? Lambda { get; }
 
-        // Computed — not stored
+        /// <summary>The generated member that resolves this injection, e.g. <c>Sample_Service()</c>.</summary>
         public string Name => TypeMemberName + (Lambda?.MemberName ?? string.Empty) + "()";
         public string LazyFieldName => "m_" + TypeMemberName + (Lambda?.MemberName ?? string.Empty);
 
@@ -30,7 +31,7 @@ namespace FactoryGenerator
             string typeFullName, string typeMemberName, string assemblyName, int assemblyPriority,
             ImmutableArray<string> interfaceFullNames, ImmutableArray<string> interfaceMemberNames,
             bool singleton, bool scoped, bool disposable, bool asyncDisposable,
-            BooleanInjection? booleanInjection,
+            string? booleanKey,
             ImmutableArray<ConstructorData> constructors, LambdaData? lambda)
         {
             TypeFullName = typeFullName;
@@ -43,7 +44,7 @@ namespace FactoryGenerator
             Scoped = scoped;
             Disposable = disposable;
             AsyncDisposable = asyncDisposable;
-            BooleanInjection = booleanInjection;
+            BooleanKey = booleanKey;
             Constructors = constructors;
             Lambda = lambda;
         }
@@ -62,7 +63,7 @@ namespace FactoryGenerator
                 && Scoped == other.Scoped
                 && Disposable == other.Disposable
                 && AsyncDisposable == other.AsyncDisposable
-                && Equals(BooleanInjection, other.BooleanInjection)
+                && BooleanKey == other.BooleanKey
                 && Constructors.SequenceEqual(other.Constructors)
                 && Equals(Lambda, other.Lambda);
         }
@@ -94,19 +95,19 @@ namespace FactoryGenerator
     public sealed class ParameterData : IEquatable<ParameterData>
     {
         public string TypeFullName { get; }
-        public string TypeMemberName { get; }            // MemberName(param.Type) without "()"
+        public string TypeMemberName { get; }
         public bool HasExplicitDefault { get; }
         public bool IsParams { get; }
         public string Name { get; }                      // parameter.Name
         public CollectionKind CollectionKind { get; }
         public string? CollectionElementFullName { get; }
-        public string? CollectionElementMemberName { get; } // without "()"
+        public string? CollectionElementMemberName { get; }
         public bool IsNullable { get; }
 
-        // Convenience
         public bool IsCollection => CollectionKind != CollectionKind.None;
-        public bool IsEnumerable => CollectionKind == CollectionKind.Enumerable;
-        public bool IsArrayType => CollectionKind == CollectionKind.Array;
+
+        /// <summary>The service type to look up for this parameter: its type without a nullable annotation.</summary>
+        public string LookupTypeName => IsNullable ? TypeFullName.TrimEnd('?') : TypeFullName;
 
         public ParameterData(
             string typeFullName, string typeMemberName,
@@ -148,7 +149,7 @@ namespace FactoryGenerator
     {
         public bool IsMethod { get; }
         public string ContainingTypeFullName { get; }
-        public string ContainingTypeMemberName { get; }  // SymbolUtility.MemberName(containingType) WITH "()"
+        public string ContainingTypeMemberName { get; }
         public string MemberName { get; }                // method or property name
         public ImmutableArray<ParameterData> MethodParameters { get; }  // empty for property
         public ImmutableArray<string> GenericTypeArguments { get; }
@@ -189,7 +190,7 @@ namespace FactoryGenerator
     public sealed class MapData : IEquatable<MapData>
     {
         public string ServiceTypeFullName { get; }
-        public string MemberName { get; }               // MemberName(map type) without "()"
+        public string MemberName { get; }
         public string KeyTypeFullName { get; }
         public string ResultTypeFullName { get; }
         public ImmutableArray<MapEntry> Entries { get; }
@@ -229,7 +230,7 @@ namespace FactoryGenerator
     public sealed class MapEntry : IEquatable<MapEntry>
     {
         public string KeyTypeFullName { get; }
-        public string KeyMemberName { get; }            // MemberName(key type) without "()"
+        public string KeyMemberName { get; }
         public string ServiceTypeFullName { get; }
 
         public MapEntry(string keyTypeFullName, string keyMemberName, string serviceTypeFullName)

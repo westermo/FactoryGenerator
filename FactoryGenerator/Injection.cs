@@ -8,9 +8,6 @@ namespace FactoryGenerator
 {
     public static class Injection
     {
-        public static InjectionData? Create(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token)
-            => Create(symbol, attributes, token, out _);
-
         /// <param name="services">The service types the injection is registered as; empty when no injection is created.</param>
         internal static InjectionData? Create(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token, out ImmutableArray<INamedTypeSymbol> services)
         {
@@ -61,7 +58,7 @@ namespace FactoryGenerator
             if (namedTypeSymbol.TypeKind == TypeKind.Interface)
                 asSelf = true;
 
-            BooleanInjection? boolean = null;
+            string? booleanKey = null;
             var attributedInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             var preventedInterfaces = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
 
@@ -91,7 +88,7 @@ namespace FactoryGenerator
                         asSelf = true;
                         break;
                     case "BooleanAttribute":
-                        boolean = HandleBoolean(attributeData);
+                        booleanKey = attributeData.ConstructorArguments[0].Value as string;
                         break;
                     case "ScopedAttribute":
                         scoped = true;
@@ -131,10 +128,10 @@ namespace FactoryGenerator
 
             var ifaceFullNames = interfaces.Select(i => i.ToString()!).ToImmutableArray();
             var ifaceMemberNames = interfaces
-                .Select(i => SymbolUtility.MemberName(i).Replace("()", ""))
+                .Select(SymbolUtility.MemberName)
                 .ToImmutableArray();
 
-            var typeMemberName = SymbolUtility.MemberName(namedTypeSymbol).Replace("()", "");
+            var typeMemberName = SymbolUtility.MemberName(namedTypeSymbol);
 
             var constructors = lambdaData is null
                 ? namedTypeSymbol.Constructors
@@ -154,7 +151,7 @@ namespace FactoryGenerator
                 scoped: scoped,
                 disposable: isDisposable,
                 asyncDisposable: isAsyncDisposable,
-                booleanInjection: boolean,
+                booleanKey: booleanKey,
                 constructors: constructors,
                 lambda: lambdaData);
         }
@@ -169,7 +166,7 @@ namespace FactoryGenerator
         private static ParameterData ExtractParameter(IParameterSymbol parameter)
         {
             var typeFullName = parameter.Type.ToString()!;
-            var typeMemberName = SymbolUtility.MemberName(parameter.Type).Replace("()", "");
+            var typeMemberName = SymbolUtility.MemberName(parameter.Type);
             var isNullable = parameter.Type.NullableAnnotation == NullableAnnotation.Annotated;
 
             var collectionKind = SymbolUtility.GetCollectionKind(parameter.Type);
@@ -185,7 +182,7 @@ namespace FactoryGenerator
                 if (elemType is not null)
                 {
                     elemFull = elemType.ToString()!;
-                    elemMember = SymbolUtility.MemberName(elemType).Replace("()", "");
+                    elemMember = SymbolUtility.MemberName(elemType);
                 }
             }
 
@@ -194,13 +191,6 @@ namespace FactoryGenerator
                 parameter.HasExplicitDefaultValue, parameter.IsParams, parameter.Name,
                 collectionKind, elemFull, elemMember,
                 isNullable);
-        }
-
-        private static BooleanInjection? HandleBoolean(AttributeData attributeData)
-        {
-            if (attributeData.ConstructorArguments[0].Value is string key)
-                return new BooleanInjection(true, key);
-            return null;
         }
 
         /// <summary>

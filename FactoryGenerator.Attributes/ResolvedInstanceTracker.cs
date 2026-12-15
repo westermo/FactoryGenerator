@@ -49,7 +49,7 @@ public sealed class ResolvedInstanceTracker : IDisposable, IAsyncDisposable
 
     public void Dispose()
     {
-        var trackedInstances = BeginSynchronousDisposal();
+        var trackedInstances = BeginDisposal(DisposalMode.Synchronous);
         if (trackedInstances is null)
             return;
 
@@ -62,7 +62,7 @@ public sealed class ResolvedInstanceTracker : IDisposable, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        var trackedInstances = BeginAsynchronousDisposal();
+        var trackedInstances = BeginDisposal(DisposalMode.Asynchronous);
         if (trackedInstances is null)
             return;
 
@@ -73,28 +73,15 @@ public sealed class ResolvedInstanceTracker : IDisposable, IAsyncDisposable
         }
     }
 
-    private List<WeakReference<object>>? BeginSynchronousDisposal()
+    /// <summary>Switches to <paramref name="mode"/> and hands over the tracked instances, or returns null if already disposed.</summary>
+    private List<WeakReference<object>>? BeginDisposal(DisposalMode mode)
     {
         lock (m_lock)
         {
             if (m_disposalMode != DisposalMode.Active)
                 return null;
 
-            m_disposalMode = DisposalMode.Synchronous;
-            var instances = m_instances;
-            m_instances = null;
-            return instances;
-        }
-    }
-
-    private List<WeakReference<object>>? BeginAsynchronousDisposal()
-    {
-        lock (m_lock)
-        {
-            if (m_disposalMode != DisposalMode.Active)
-                return null;
-
-            m_disposalMode = DisposalMode.Asynchronous;
+            m_disposalMode = mode;
             var instances = m_instances;
             m_instances = null;
             return instances;

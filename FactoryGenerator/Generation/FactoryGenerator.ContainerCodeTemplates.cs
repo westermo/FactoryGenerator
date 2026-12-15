@@ -1,6 +1,5 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -12,24 +11,21 @@ namespace FactoryGenerator
     /// source: the dictionary-based lookup, constructors, member declarations, and collection
     /// (<c>IEnumerable&lt;T&gt;</c>) declarations.
     ///
-    /// <c>LifetimeScope</c> is a thin subclass of <c>DependencyInjectionContainer</c>, not a
-    /// hand-duplicated sibling: every declaration emitted here (lookup dictionary, factory members,
-    /// collection accessors) is written once and inherited by both. The only place root-vs-scope
-    /// behavior actually differs is singleton storage, which <see cref="SymbolUtility.SingletonFactory"/>
-    /// resolves per-instance via <c>m_singletonOwner</c> rather than via virtual dispatch or a second
-    /// copy of every member.
+    /// <c>LifetimeScope</c> is a thin subclass of <c>DependencyInjectionContainer</c>: every declaration
+    /// emitted here is written once and inherited by both. The only place root-vs-scope behavior differs
+    /// is singleton storage, which <see cref="SymbolUtility.SingletonFactory"/> resolves per instance via
+    /// <c>m_singletonOwner</c>.
     /// </summary>
     public partial class FactoryGenerator
     {
-        private static void GenerateCode(InjectionAnalysis analysis, string assemblyName, ILogger log, SourceProductionContext context)
+        private static void GenerateCode(InjectionAnalysis analysis, ILogger log, SourceProductionContext context)
         {
+            var assemblyName = analysis.AssemblyName;
             var ordered = analysis.Ordered;
             var interfaceInjectors = analysis.InterfaceInjectors;
             var interfaceMemberNames = analysis.InterfaceMemberNames;
             var availableInterfaceFullNames = analysis.AvailableInterfaceFullNames;
 
-            // Computed once and reused by both cycle-detection and the declarations loop below,
-            // instead of each independently re-selecting a constructor/lambda member per injection.
             var resolutions = ResolveInjections(ordered, availableInterfaceFullNames);
 
             CheckForCycles(interfaceInjectors, availableInterfaceFullNames, resolutions);
@@ -50,9 +46,7 @@ namespace {assemblyName}.Generated;
 [GeneratedCode(""{ToolName}"", ""{Version}"")]
 #nullable enable
 #pragma warning disable CS0169, CS0414
-// Not sealed: {LifetimeName} is a thin subclass (see Constructor.g.cs) that reuses every member
-// declared here instead of duplicating them. Root-vs-scope singleton ownership is resolved via
-// m_singletonOwner (see SymbolUtility.SingletonFactory), not virtual dispatch.
+// Not sealed: {LifetimeName} is a thin subclass that reuses every member declared here.
 public partial class {ClassName} : IContainer, IContainerScopeFactory, IContainerRegistrationMetadata, IContainerCacheInvalidator, IAsyncDisposable, IContainerLocalCollectionResolver, IContainerLocalMapResolver
 {{
     
@@ -66,75 +60,72 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
         }}
         return root;
     }}
-    private IContainer GetTop()
-    {{
-        IContainer top = this;
-        while(top.Inheritor != null)
-        {{
-            top = top.Inheritor;
-        }}
-        return top;
-    }}
     private void AttachToBase(IContainer baseContainer)
     {{
-        if (baseContainer.Inheritor is null)
+        var tail = baseContainer;
+        while (tail.Inheritor is not null)
         {{
-            baseContainer.Inheritor = this;
-            InvalidateCollectionCachesInChain();
-            return;
+            tail = tail.Inheritor;
         }}
 
-        var current = baseContainer.Inheritor;
-        while (current!.Inheritor is not null)
-        {{
-            current = current.Inheritor;
-        }}
-
-        current.Inheritor = this;
+        tail.Inheritor = this;
         InvalidateCollectionCachesInChain();
     }}
     private void DetachFromBase()
     {{
-        if (Base is null)
-            return;
-
-        if (Base.Inheritor == this)
+        var previous = Base;
+        while (previous is not null && previous.Inheritor != this)
         {{
-            Base.Inheritor = Inheritor;
-            Inheritor = null;
-            InvalidateCollectionCachesInChain();
-            return;
+            previous = previous.Inheritor;
         }}
 
-        var current = Base.Inheritor;
-        while (current is not null && current.Inheritor != this)
-        {{
-            current = current.Inheritor;
-        }}
-
-        if (current is null)
+        if (previous is null)
             return;
 
-        current.Inheritor = Inheritor;
+        previous.Inheritor = Inheritor;
         Inheritor = null;
         InvalidateCollectionCachesInChain();
     }}
     private void InvalidateCollectionCachesInChain()
     {{
-        var current = GetRoot();
-        while (current is not null)
+        for (IContainer? current = GetRoot(); current is not null; current = current.Inheritor)
         {{
             if (current is IContainerCacheInvalidator invalidator)
                 invalidator.InvalidateCollectionCaches();
+        }}
+    }}
+    /// <summary>
+    /// Adds the collection of <typeparamref name=""T""/> contributed by every container from
+    /// <paramref name=""container""/> onwards, walking towards the base or the inheritor end of the chain.
+    /// Only the first IServiceProvider-backed container is consulted, since they all share one provider.
+    /// </summary>
+    private static void AddChainCollection<T>(List<T> source, IContainer? container, bool towardsBase)
+    {{
+        var frameworkCollectionSourceSeen = false;
+        for (; container is not null; container = towardsBase ? container.Base : container.Inheritor)
+        {{
+            if (frameworkCollectionSourceSeen && container is IServiceProviderBackedContainer)
+                continue;
 
-            current = current.Inheritor;
+            if (container is IContainerLocalCollectionResolver localResolver)
+            {{
+                if (localResolver.TryResolveLocalCollection(typeof(IEnumerable<T>), out var localAdditional))
+                    source.AddRange((IEnumerable<T>)localAdditional!);
+            }}
+            else if (container.TryResolve<IEnumerable<T>>(out var additional))
+            {{
+                source.AddRange(additional!);
+            }}
+
+            if (container is IServiceProviderBackedContainer)
+                frameworkCollectionSourceSeen = true;
         }}
     }}
     public string AssemblyName => ""{assemblyName}"";
     public IContainer? Base {{ get; }}
     public IContainer? Inheritor {{ get; set; }}
     internal readonly object m_lock = new();
-    private readonly {ClassName} m_singletonOwner;
+    internal readonly {ClassName} m_singletonOwner;
     private Dictionary<Type,Func<object>> m_lookup;
     private Dictionary<Type,Func<object>> m_localCollectionLookup;
     private Dictionary<string,bool> m_booleans;
@@ -218,48 +209,36 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
     {{
         return m_booleans.TryGetValue(key, out var value) && value; 
     }}
-    public IEnumerable<(string Key, bool Value)> GetBooleans()
-    {{
-        foreach(var pair in m_booleans)
-        {{
-            yield return (pair.Key, pair.Value);
-        }}
-    }}
+    public IEnumerable<(string Key, bool Value)> GetBooleans() => m_booleans.Select(pair => (pair.Key, pair.Value));
 }}";
             context.AddSource($"FactoryGenerator.{ClassName}/Lookup.g.cs", lookup);
 
-            var booleanKeys = analysis.RawInjections.Select(inj => inj.BooleanInjection)
-                                            .Where(b => b is not null)
-                                            .Select(b => b!.Key)
-                                            .Distinct()
-                                            .ToArray();
+            var booleanKeys = analysis.RawInjections.Select(injection => injection.BooleanKey)
+                                      .OfType<string>()
+                                      .Distinct()
+                                      .ToArray();
 
             var declarations = new Dictionary<string, string>();
-            var constructorParameters = new List<ParameterData>();
-            var seenConstructorParameterKeys = new HashSet<string>();
+            var missingParameters = new List<ParameterData>();
+            var seenMissingParameters = new HashSet<(string, string)>();
 
             foreach (var injection in ordered)
             {
                 var resolution = resolutions[injection];
                 declarations[injection.Name] = Declaration(injection, resolution.Creation);
 
-                foreach (var param in resolution.MissingParameters)
+                foreach (var parameter in resolution.MissingParameters)
                 {
-                    var key = param.TypeFullName + " " + param.Name;
-                    if (seenConstructorParameterKeys.Add(key))
-                        constructorParameters.Add(param);
+                    if (seenMissingParameters.Add((parameter.TypeFullName, parameter.Name)))
+                        missingParameters.Add(parameter);
                 }
             }
 
-            // A single partitioning pass instead of two ToArray()+List.Remove() loops: each Remove()
-            // is an O(n) scan of its own, so removing k matches from an n-item list cost O(n*k) for
-            // no reason. Order matters here — a collection-typed parameter is classified as
-            // "localized" before the IContainer/self check even runs, matching the original two-pass
-            // precedence (a parameter can't reach the IContainer check once collection-classified).
-            var externalParameterCandidates = constructorParameters;
-            constructorParameters = new List<ParameterData>(externalParameterCandidates.Count);
+            // Collections are always "missing" (resolved as localized collections), and that
+            // classification takes precedence over the IContainer self-reference check.
+            var constructorParameters = new List<ParameterData>(missingParameters.Count);
             var localizedParameters = new List<ParameterData>();
-            foreach (var parameter in externalParameterCandidates)
+            foreach (var parameter in missingParameters)
             {
                 if (parameter.IsCollection && parameter.CollectionElementFullName is not null)
                 {
@@ -267,7 +246,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                     continue;
                 }
 
-                if (parameter.TypeFullName.Contains("IContainer"))
+                if (parameter.LookupTypeName == ContainerInterfaceName)
                 {
                     log.Log(LogLevel.Debug, $"Registering {parameter.Name} as Self");
                     declarations[parameter.Name] = $"private IContainer {parameter.Name} => this;";
@@ -298,7 +277,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                                 "Base",
                                                                 "Inheritor",
                                                                 "GetRoot",
-                                                                "GetTop",
+                                                                "AddChainCollection",
                                                                 "Dispose",
                                                                 "Resolve",
                                                                 "TryResolve",
@@ -323,73 +302,36 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
             var booleanIdentifiers = BuildBooleanParameterIdentifiers(booleanKeys, booleanReservedNames);
             var booleanParameters = booleanKeys.Select(key => (Key: key, Identifier: booleanIdentifiers[key])).ToList();
 
-            foreach (var ifaceFull in interfaceInjectors.Keys)
-            {
-                var possibilities = interfaceInjectors[ifaceFull];
-                var ifaceMember = interfaceMemberNames[ifaceFull];
-                var ifaceMethodName = ifaceMember + "()";
-
-                if (possibilities.All(i => i.BooleanInjection == null))
-                {
-                    var chosen = possibilities.Last();
-                    if (ifaceMethodName == chosen.Name) continue;
-                    if (declarations.ContainsKey(ifaceMethodName)) continue;
-                    log.Log(LogLevel.Information, $"Selecting {chosen.Name} for {ifaceFull}");
-                    declarations[ifaceMethodName] = $"internal {ifaceFull} {ifaceMethodName} => {chosen.Name};";
-                }
-                else
-                {
-                    var ternary = BuildBooleanSelectionExpression(
-                        ifaceFull,
-                        possibilities,
-                        booleanIdentifiers,
-                        possibility => possibility.Name);
-
-                    if (declarations.ContainsKey(ifaceMethodName)) continue;
-                    log.Log(LogLevel.Information, $"Selecting {ternary} for {ifaceFull}");
-                    declarations[ifaceMethodName] = $"internal {ifaceFull} {ifaceMethodName} => {ternary};";
-                }
-            }
-
-            var arrayDeclarations = new Dictionary<string, string>();
             foreach (var pair in interfaceInjectors)
             {
-                var name = "coll_" + interfaceMemberNames[pair.Key];
-                if (arrayDeclarations.ContainsKey(name))
-                    continue;
-                log.Log(LogLevel.Debug, $"Creating Collection: {name} of element type {pair.Key}");
-                MakeArray(arrayDeclarations, name, pair.Key, interfaceInjectors, booleanIdentifiers);
+                // Skips services that are their own implementation, which are already declared above.
+                var ifaceMethodName = interfaceMemberNames[pair.Key] + "()";
+                if (declarations.ContainsKey(ifaceMethodName)) continue;
+
+                var selection = BuildBooleanSelectionExpression(pair.Key, pair.Value, booleanIdentifiers, possibility => possibility.Name);
+                log.Log(LogLevel.Information, $"Selecting {selection} for {pair.Key}");
+                declarations[ifaceMethodName] = $"internal {pair.Key} {ifaceMethodName} => {selection};";
             }
+
+            var collectionDeclarations = new Dictionary<string, string>();
+            foreach (var iface in interfaceInjectors.Keys)
+                AddCollection(collectionDeclarations, "coll_" + interfaceMemberNames[iface], iface, interfaceInjectors, booleanIdentifiers, log);
 
             foreach (var parameter in localizedParameters)
-            {
-                var name = "coll_" + parameter.CollectionElementMemberName!;
-                if (arrayDeclarations.ContainsKey(name))
-                    continue;
-                log.Log(LogLevel.Debug, $"Creating Collection: {name} of element type {parameter.CollectionElementFullName}");
-                MakeArray(arrayDeclarations, name, parameter.CollectionElementFullName!, interfaceInjectors, booleanIdentifiers);
-            }
+                AddCollection(collectionDeclarations, "coll_" + parameter.CollectionElementMemberName!, parameter.CollectionElementFullName!, interfaceInjectors, booleanIdentifiers, log);
 
             var externalParameters = constructorParameters.OrderBy(parameter => parameter.TypeFullName).ToList();
-            var allArguments = booleanParameters.Select(parameter => $"bool {parameter.Identifier}").ToList();
-            allArguments.AddRange(externalParameters.Select(parameter => $"{parameter.TypeFullName} {parameter.Name}").Distinct());
+            var arguments = booleanParameters.Select(parameter => (Type: "bool", Name: parameter.Identifier))
+                                             .Concat(externalParameters.Select(parameter => (Type: parameter.TypeFullName, parameter.Name)))
+                                             .ToList();
+            log.Log(LogLevel.Debug, $"Resulting Constructor: ({string.Join(", ", arguments.Select(argument => $"{argument.Type} {argument.Name}"))})");
 
-            var constructor = "(" + string.Join(", ", allArguments) + ")";
-
-            log.Log(LogLevel.Debug, $"Resulting Constructor: {constructor}");
-            var constructorFields = string.Join("\n\t", allArguments.Select(arg => "internal " + arg + ";"));
-            var constructorAssignments = string.Join("\n\t\t",
-                                                     allArguments.Select(arg => arg.Split(' ').Last()).Select(arg => $"this.{arg} = {arg};"));
-            var resolvedConstructorAssignments = string.Join("\n\t\t",
-                                                             externalParameters.Select(parameter => $"this.{parameter.Name} = Base.Resolve<{parameter.TypeFullName}>();"));
-
-            var interfacePairs = interfaceInjectors.Keys.Select(k => (TypeName: k, MemberName: interfaceMemberNames[k])).ToList();
-            interfacePairs.AddRange(analysis.GeneratedMaps.Select(map => (TypeName: map.ServiceTypeFullName, map.MemberName)));
+            var interfacePairs = interfaceInjectors.Keys.Select(key => (TypeName: key, Expression: interfaceMemberNames[key])).ToList();
+            interfacePairs.AddRange(analysis.GeneratedMaps.Select(map => (TypeName: map.ServiceTypeFullName, Expression: map.MemberName)));
             // ReadOnlySpan is a ref struct and cannot be placed in the lookup dictionary
-            var localizedForDict = localizedParameters.Where(p => p.CollectionKind != CollectionKind.ReadOnlySpan).ToList();
-            var localizedPairs = DistinctByTypeName(localizedForDict
-                                                    .Select(p => (TypeName: p.TypeFullName, Expression: CollectionDictExpression(p.CollectionKind, "coll_" + p.CollectionElementMemberName!)))
-                                                    .ToList(), pair => pair.TypeName);
+            var localizedPairs = DistinctByTypeName(localizedParameters.Where(parameter => parameter.CollectionKind != CollectionKind.ReadOnlySpan)
+                                                                       .Select(parameter => (TypeName: parameter.TypeFullName, Expression: ConvertCollection(parameter, "coll_" + parameter.CollectionElementMemberName!))),
+                                                    pair => pair.TypeName);
             var localizedTypes = new HashSet<string>(localizedPairs.Select(pair => pair.TypeName));
             var enumerablePairs = interfaceInjectors.Keys
                                                     .Select(key => (TypeName: $"System.Collections.Generic.IEnumerable<{key}>", Expression: "coll_" + interfaceMemberNames[key]))
@@ -398,24 +340,23 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
             var localCollectionPairs = interfaceInjectors.Keys
                                                          .Select(key => (TypeName: $"System.Collections.Generic.IEnumerable<{key}>", Expression: "local_coll_" + interfaceMemberNames[key]))
                                                          .ToList();
-            var constructorPairs = DistinctByTypeName(externalParameters.Select(p => (TypeName: p.TypeFullName, Expression: p.Name)).ToList(), pair => pair.TypeName);
+            var constructorPairs = externalParameters.Select(parameter => (TypeName: parameter.TypeFullName, Expression: parameter.Name)).ToList();
 
-            var dictSize = interfacePairs.Count + localizedPairs.Count + enumerablePairs.Count + constructorPairs.Count;
-            context.AddSource($"FactoryGenerator.{ClassName}/Constructor.g.cs", Constructor(usingStatements, constructorFields,
-                                                                                            constructor, constructorAssignments,
-                                                                                            dictSize, interfacePairs, localizedPairs, enumerablePairs, constructorPairs, localCollectionPairs,
-                                                                                            externalParameters, resolvedConstructorAssignments, booleanParameters, allArguments));
-            Declarations(usingStatements, declarations, ClassName, context);
+            context.AddSource($"FactoryGenerator.{ClassName}/Constructor.g.cs",
+                              Constructor(usingStatements, arguments, externalParameters, booleanParameters,
+                                          interfacePairs, localizedPairs.Concat(enumerablePairs).Concat(constructorPairs).ToList(), localCollectionPairs));
+            context.AddSource($"FactoryGenerator.{ClassName}/Declarations.g.cs", PartialClass(usingStatements, declarations.Values));
             context.AddSource($"FactoryGenerator.{ClassName}/Maps.g.cs", RenderContainerMaps(usingStatements, analysis, booleanIdentifiers));
-            ArrayDeclarations(usingStatements, arrayDeclarations, ClassName, context);
+            context.AddSource($"FactoryGenerator.{ClassName}/Collections.g.cs", PartialClass(usingStatements, collectionDeclarations.Values.Append($@"
+    public void InvalidateCollectionCaches()
+    {{
+        {string.Join("\n        ", collectionDeclarations.Keys.Select(name => $"m_{name} = null;"))}
+    }}")));
 
-            // LifetimeScope: a thin subclass of {ClassName} (see the Constructor above for the
-            // protected scope constructor it forwards to). It inherits the lookup dictionary, every
-            // factory member, and every collection accessor unchanged — no duplicate declarations.
             var scopeConstructorParameters = string.Join(", ",
-                                                         new[] {$"{ClassName} singletonOwner", "IContainer? baseContainer"}.Concat(allArguments));
-            var scopeBaseArguments = string.Join(", ",
-                                                 new[] {"singletonOwner", "baseContainer"}.Concat(allArguments.Select(arg => arg.Split(' ').Last())));
+                                                         new[] {$"{ClassName} singletonOwner", "IContainer? baseContainer"}
+                                                             .Concat(arguments.Select(argument => $"{argument.Type} {argument.Name}")));
+            var scopeBaseArguments = string.Join(", ", new[] {"singletonOwner", "baseContainer"}.Concat(arguments.Select(argument => argument.Name)));
             context.AddSource($"FactoryGenerator.{LifetimeName}/{LifetimeName}.g.cs", $@"{usingStatements}
 [GeneratedCode(""{ToolName}"", ""{Version}"")]
 #nullable enable
@@ -427,7 +368,7 @@ internal sealed class {LifetimeName} : {ClassName}
 }}
 ");
 
-            // Emit the static factory + module initializer for plugin container registration
+            // The static factory + module initializer for plugin container registration.
             context.AddSource("FactoryGenerator.Helpers/Entrypoint.g.cs", $@"
 using System;
 using System.Runtime.CompilerServices;
@@ -471,22 +412,31 @@ namespace {assemblyName}.Generated
 ");
         }
 
+        private static string PartialClass(string usingStatements, IEnumerable<string> members) => $@"{usingStatements}
+public partial class {ClassName}
+{{
+    {string.Join("\n    ", members)}
+}}";
+
         /// <summary>
-        /// Builds the <c>Constructor.g.cs</c> fragment for <see cref="ClassName"/>: the constructor
-        /// fields, the three constructor overloads (root, cross-assembly "merging", and the
-        /// protected scope overload used only by <see cref="LifetimeName"/>), and the shared
-        /// <c>BeginLifetimeScope</c> implementation. A single <c>InitializeLookup</c> helper builds
-        /// <c>m_lookup</c>/<c>m_localCollectionLookup</c> identically for all three, since the
-        /// factory closures they capture already resolve correctly against whichever instance
-        /// (<see cref="ClassName"/> or <see cref="LifetimeName"/>) constructed them.
+        /// Builds the <c>Constructor.g.cs</c> fragment: the constructor fields, the three constructor
+        /// overloads (root, cross-assembly "merging", and the protected scope overload used only by
+        /// <see cref="LifetimeName"/>), and <c>BeginLifetimeScope</c>. A single <c>InitializeLookup</c>
+        /// builds the lookups for all three, since the factory closures resolve against whichever
+        /// instance constructed them.
         /// </summary>
-        private static string Constructor(string usingStatements, string constructorFields, string constructor, string constructorAssignments, int dictSize,
-                                          List<(string TypeName, string MemberName)> interfaceTypePairs, List<(string TypeName, string Expression)> localizedParamPairs,
-                                          List<(string TypeName, string Expression)> enumerablePairs, List<(string TypeName, string Expression)> constructorParamPairs,
-                                          List<(string TypeName, string Expression)> localCollectionPairs,
-                                          List<ParameterData> externalParameters, string resolvingConstructorAssignments,
-                                          IReadOnlyList<(string Key, string Identifier)> booleans, List<string> allArguments)
+        private static string Constructor(string usingStatements,
+                                          List<(string Type, string Name)> arguments,
+                                          List<ParameterData> externalParameters,
+                                          IReadOnlyList<(string Key, string Identifier)> booleans,
+                                          List<(string TypeName, string Expression)> memberPairs,
+                                          List<(string TypeName, string Expression)> factoryPairs,
+                                          List<(string TypeName, string Expression)> localCollectionPairs)
         {
+            var parameterList = string.Join(", ", arguments.Select(argument => $"{argument.Type} {argument.Name}"));
+            var fields = string.Join("\n\t", arguments.Select(argument => $"internal {argument.Type} {argument.Name};"));
+            var assignments = string.Join("\n\t\t", arguments.Select(argument => $"this.{argument.Name} = {argument.Name};"));
+            var assignmentsFromBase = string.Join("\n\t\t", externalParameters.Select(parameter => $"this.{parameter.Name} = Base.Resolve<{parameter.TypeFullName}>();"));
             var booleanDictionaryEntries = string.Join("\n", booleans.Select(boolean => $"\t\t{{ \"{boolean.Key}\", {boolean.Identifier} }},"));
             var booleanFieldsFromBase = string.Join("\n", booleans.Select(boolean => $"\t this.{boolean.Identifier} = Base.GetBoolean(\"{boolean.Key}\");"));
 
@@ -498,12 +448,12 @@ namespace {assemblyName}.Generated
 #pragma warning disable CS8618 // m_lookup/m_localCollectionLookup are always assigned by InitializeLookup(), called from every constructor.
 public partial class {ClassName}
 {{
-    {constructorFields}
+    {fields}
 
-    public {ClassName}{constructor}
+    public {ClassName}({parameterList})
     {{
         m_singletonOwner = this;
-        {constructorAssignments}
+        {assignments}
 
         m_booleans = new({booleans.Count}) {{
 {booleanDictionaryEntries}
@@ -522,7 +472,7 @@ public partial class {ClassName}
         m_singletonOwner = this;
         this.Base = Base;
         AttachToBase(Base);
-        {resolvingConstructorAssignments}
+        {assignmentsFromBase}
 
 {booleanFieldsFromBase}
 
@@ -539,7 +489,7 @@ public partial class {ClassName}
     /// original root container (see <see cref=""BeginLifetimeScope(IContainer?)""/>), so every scope —
     /// however many are created, and regardless of nesting — shares exactly one singleton owner.
     /// </summary>
-    protected {ClassName}({ClassName} singletonOwner, IContainer? baseContainer{(allArguments.Count > 0 ? ", " + string.Join(", ", allArguments) : string.Empty)})
+    protected {ClassName}({ClassName} singletonOwner, IContainer? baseContainer{(arguments.Count > 0 ? ", " + parameterList : string.Empty)})
     {{
         m_singletonOwner = singletonOwner;
         this.Base = baseContainer;
@@ -548,7 +498,7 @@ public partial class {ClassName}
             AttachToBase(baseContainer);
             TrackResolvedInstance(baseContainer);
         }}
-        {constructorAssignments}
+        {assignments}
 
         m_booleans = new({booleans.Count}) {{
 {booleanDictionaryEntries}
@@ -571,166 +521,35 @@ public partial class {ClassName}
 
     private void InitializeLookup()
     {{
-        m_lookup = new({dictSize}) {{
-{MakeDictionaryFromTypes(interfaceTypePairs)}
-{MakeDictionaryFromParams(localizedParamPairs)}
-{MakeDictionaryFromParams(enumerablePairs)}
-{MakeDictionaryFromParams(constructorParamPairs)}
+        m_lookup = new({memberPairs.Count + factoryPairs.Count}) {{
+{MakeDictionaryEntries(memberPairs, isFactory: false)}
+{MakeDictionaryEntries(factoryPairs, isFactory: true)}
         }};
         m_localCollectionLookup = new({localCollectionPairs.Count}) {{
-{MakeDictionaryFromParams(localCollectionPairs)}
+{MakeDictionaryEntries(localCollectionPairs, isFactory: true)}
         }};
     }}
 }}
 #pragma warning restore CS8618";
         }
 
-
-        private static void ArrayDeclarations(string usingStatements, Dictionary<string, string> arrayDeclarations, string className, SourceProductionContext context)
-        {
-            var cacheInvalidations = string.Join("\n        ", arrayDeclarations.Keys.Select(name => $"m_{name} = null;"));
-            foreach (var group in GroupByHintName(arrayDeclarations))
-            {
-                context.AddSource($"FactoryGenerator.Collection.Declarations/{group.HintName}.g.cs", $@"{usingStatements}
-public partial class {className}
-{{
-    {string.Join("\n    ", group.Values)}
-}}");
-            }
-
-            context.AddSource($"FactoryGenerator.{className}/Collection_Invalidation.g.cs", $@"{usingStatements}
-public partial class {className}
-{{
-    public void InvalidateCollectionCaches()
-    {{
-        {cacheInvalidations}
-    }}
-}}");
-        }
-
-        private static void Declarations(string usingStatements, Dictionary<string, string> declarations, string className, SourceProductionContext context)
-        {
-            foreach (var group in GroupByHintName(declarations))
-            {
-                context.AddSource($"FactoryGenerator.Declarations/{group.HintName}.g.cs",
-                                  $$"""
-                                    {{usingStatements}}
-                                    public partial class {{className}}
-                                    {
-                                        {{string.Join("\n    ", group.Values)}}
-                                    };
-                                    """);
-            }
-        }
-
         /// <summary>
-        /// Groups declaration-dictionary entries by a hint name Roslyn would treat as identical.
-        /// <c>SourceProductionContext.AddSource</c> compares hint names with
-        /// <see cref="StringComparer.OrdinalIgnoreCase"/> (matching how the names typically also map
-        /// to files on a case-insensitive file system), but the dictionaries this feeds are keyed
-        /// with the default (ordinal, case-SENSITIVE) comparer — because the keys are also valid,
-        /// distinct C# member/field names, and C# identifiers genuinely are case-sensitive (e.g. two
-        /// different injections independently choosing external "IContainer"-typed constructor
-        /// parameters named "lifeTimeScope" and "lifetimeScope" are both completely valid, unrelated
-        /// C# programs on their own). Naively emitting one hint name per dictionary key would crash
-        /// the entire generator with "hintName ... must be unique within a generator" as soon as two
-        /// such keys collided only by case. Since a partial class's members can be split across any
-        /// number of source files (or consolidated into one) with zero effect on the compiled
-        /// result, the fix is to detect that case-only collision here and merge the colliding
-        /// declarations into a single generated file/hint name — preserving every declaration
-        /// instead of losing one to a silent dictionary overwrite or crashing outright.
+        /// Declares the cached <c>IEnumerable&lt;T&gt;</c> of every implementation of <paramref name="elementTypeFullName"/>
+        /// across the container chain (<c>name</c>), plus this container's own contribution (<c>local_name</c>).
         /// </summary>
-        private static List<(string HintName, List<string> Values)> GroupByHintName(Dictionary<string, string> declarations)
+        private static void AddCollection(Dictionary<string, string> declarations, string name,
+                                          string elementTypeFullName, Dictionary<string, List<InjectionData>> interfaceInjectors,
+                                          IReadOnlyDictionary<string, string> booleanIdentifiers, ILogger log)
         {
-            var indexByHintName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var groups = new List<(string HintName, List<string> Values)>();
-            foreach (var declaration in declarations)
-            {
-                if (indexByHintName.TryGetValue(declaration.Key, out var index))
-                {
-                    groups[index].Values.Add(declaration.Value);
-                }
-                else
-                {
-                    indexByHintName[declaration.Key] = groups.Count;
-                    groups.Add((declaration.Key, new List<string> {declaration.Value}));
-                }
-            }
+            if (declarations.ContainsKey(name))
+                return;
 
-            return groups;
-        }
-
-        private static void MakeArray(Dictionary<string, string> declarations, string name,
-                                      string elementTypeFullName, Dictionary<string, List<InjectionData>> interfaceInjectors,
-                                      IReadOnlyDictionary<string, string> booleanIdentifiers)
-        {
-            var injections = interfaceInjectors.TryGetValue(elementTypeFullName, out var foundInjections)
-                                 ? foundInjections
-                                 : new List<InjectionData>();
+            log.Log(LogLevel.Debug, $"Creating Collection: {name} of element type {elementTypeFullName}");
+            var injections = interfaceInjectors.TryGetValue(elementTypeFullName, out var found) ? found : new List<InjectionData>();
             var localFactoryName = $"CreateLocal{name}()".Replace("_", "");
             var factoryName = $"Create{name}()".Replace("_", "");
-            var nonBooleanInjections = injections.Where(i => i.BooleanInjection == null).ToList();
-            var booleanInjections = injections.Where(b => b.BooleanInjection != null).ToList();
-            var factory = @$"
-    IEnumerable<{elementTypeFullName}> {localFactoryName}
-    {{
-        var source = new List<{elementTypeFullName}>({nonBooleanInjections.Count}) {{ 
-            {string.Join(",\n\t\t\t", nonBooleanInjections.Select(i => i.Name))} 
-        }};
-        {string.Join("\n\t\t\t", booleanInjections.Select(i => $"if({booleanIdentifiers[i.BooleanInjection!.Key]}) source.Add({i.Name});"))}
-        return source;
-    }}
-    private bool Reentrant_{name};
-    IEnumerable<{elementTypeFullName}> {factoryName}
-    {{
-        if(Reentrant_{name}) return Array.Empty<{elementTypeFullName}>();
-        Reentrant_{name} = true;
-        var source = new List<{elementTypeFullName}>({localFactoryName});
-        var b = Base;
-        var frameworkCollectionSourceSeen = false;
-        while(b is not null)
-        {{
-            if(!(frameworkCollectionSourceSeen && b is IServiceProviderBackedContainer))
-            {{
-                if (b is IContainerLocalCollectionResolver localResolver)
-                {{
-                    if(localResolver.TryResolveLocalCollection(typeof(IEnumerable<{elementTypeFullName}>), out var localAdditional))
-                        source.AddRange((IEnumerable<{elementTypeFullName}>)localAdditional!);
-                }}
-                else if(b.TryResolve<IEnumerable<{elementTypeFullName}>>(out var additional))
-                {{
-                    source.AddRange(additional!);
-                }}
-
-                if (b is IServiceProviderBackedContainer)
-                    frameworkCollectionSourceSeen = true;
-            }}
-            b = b.Base;
-        }}
-        var inheritorFrameworkCollectionSourceSeen = false;
-        b = Inheritor;
-        while(b is not null)
-        {{
-            if(!(inheritorFrameworkCollectionSourceSeen && b is IServiceProviderBackedContainer))
-            {{
-                if (b is IContainerLocalCollectionResolver localResolver)
-                {{
-                    if(localResolver.TryResolveLocalCollection(typeof(IEnumerable<{elementTypeFullName}>), out var localAdditional))
-                        source.AddRange((IEnumerable<{elementTypeFullName}>)localAdditional!);
-                }}
-                else if(b.TryResolve<IEnumerable<{elementTypeFullName}>>(out var additional))
-                {{
-                    source.AddRange(additional!);
-                }}
-
-                if (b is IServiceProviderBackedContainer)
-                    inheritorFrameworkCollectionSourceSeen = true;
-            }}
-            b = b.Inheritor;
-        }}
-        Reentrant_{name} = false;
-        return source;
-    }}";
+            var unconditional = injections.Where(injection => injection.BooleanKey is null).ToList();
+            var gated = injections.Where(injection => injection.BooleanKey is not null);
             declarations[name] = $@"
     internal IEnumerable<{elementTypeFullName}> {name}
     {{
@@ -748,24 +567,37 @@ public partial class {className}
                 return m_{name} = {factoryName};
             }}
         }}
-    }} 
+    }}
     internal IEnumerable<{elementTypeFullName}> local_{name} => {localFactoryName};
-    internal IEnumerable<{elementTypeFullName}>? m_{name};" + factory;
+    internal IEnumerable<{elementTypeFullName}>? m_{name};
+    IEnumerable<{elementTypeFullName}> {localFactoryName}
+    {{
+        var source = new List<{elementTypeFullName}>({unconditional.Count}) {{
+            {string.Join(",\n\t\t\t", unconditional.Select(injection => injection.Name))}
+        }};
+        {string.Join("\n\t\t", gated.Select(injection => $"if({booleanIdentifiers[injection.BooleanKey!]}) source.Add({injection.Name});"))}
+        return source;
+    }}
+    private bool Reentrant_{name};
+    IEnumerable<{elementTypeFullName}> {factoryName}
+    {{
+        if(Reentrant_{name}) return Array.Empty<{elementTypeFullName}>();
+        Reentrant_{name} = true;
+        var source = new List<{elementTypeFullName}>({localFactoryName});
+        AddChainCollection(source, Base, towardsBase: true);
+        AddChainCollection(source, Inheritor, towardsBase: false);
+        Reentrant_{name} = false;
+        return source;
+    }}";
         }
 
-        private static string MakeDictionaryFromTypes(IEnumerable<(string TypeName, string MemberName)> pairs)
-        {
-            var builder = new StringBuilder();
-            foreach (var (typeName, memberName) in pairs)
-                builder.AppendLine($"\t\t\t{{ typeof({typeName}),{memberName} }},");
-            return builder.ToString();
-        }
-
-        private static string MakeDictionaryFromParams(IEnumerable<(string TypeName, string Expression)> pairs)
+        private static string MakeDictionaryEntries(IEnumerable<(string TypeName, string Expression)> pairs, bool isFactory)
         {
             var builder = new StringBuilder();
             foreach (var (typeName, expression) in pairs)
-                builder.AppendLine($"\t\t\t{{ typeof({typeName}), () => {expression} }},");
+                builder.AppendLine(isFactory
+                                       ? $"\t\t\t{{ typeof({typeName}), () => {expression} }},"
+                                       : $"\t\t\t{{ typeof({typeName}),{expression} }},");
             return builder.ToString();
         }
     }
