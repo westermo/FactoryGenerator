@@ -11,7 +11,6 @@ with [Autofac](https://autofac.org/) beyond syntax choices.
 
 - **Attribute-based Generation:** Simply decorate your code with attributes like ```[Inject]```,```[Singleton]```,```[Self]``` and more and your IoC container will be woven together.
 - **Test-Overridability:** Need to swap out one injection for another to test something? Simply ```[Inject]``` a replacement inside your test project for a new container.
-- **Static Extensions (C# 14+):** On .NET 10 and later, every registered interface gains a static ```Resolve``` method that inlines the full construction chain — no dictionary, no virtual dispatch.
 - **Plugin Architecture:** Load AOT-compiled plugin assemblies at runtime and chain their containers together without reflection.
 
 ## Documentation
@@ -239,10 +238,6 @@ explicit registration for a closed service takes precedence over a generic facto
 Specialization is compile-time and dependency-driven; it does not add arbitrary
 runtime `Resolve(Type)` handling for closed types absent from injected dependencies.
 
-On C# 14+, the static path also works:
-`Worker.Resolve(container, loggerFactory)` shares the container's cached logger,
-while `Worker.Resolve(null, loggerFactory)` constructs a fresh typed wrapper.
-
 ### Generic Service Maps
 
 Inject `FactoryGenerator.IMap<TKey, TResult>` (included in the
@@ -283,45 +278,7 @@ public sealed class Router(IMap<IDevice, IHandler> handlers)
   match, the map is not generated, and error `FG005` is reported if a selected
   constructor or method needs it.
 - Generation is dependency-driven: an injected constructor or method must request the
-  map. Static extensions resolve the same map, taking any `[Boolean]` or external
-  inputs of the mapped services as parameters.
-
-### Static Extensions (C# 14 / .NET 10+)
-
-When targeting C# 14 or later, FactoryGenerator automatically emits [static extension methods](https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-14#extension-members) for every registered interface. This provides a dictionary-free, inline resolution path that the JIT can aggressively optimize.
-
-Instead of `container.Resolve<T>()`, you can call:
-```csharp
-var singleton = ISingleton.Resolve(container);
-var transient = IOverridable.Resolve(container);
-var chain     = ChainA.Resolve(container);
-```
-
-Each generated `Resolve` method inlines the full construction chain directly — no dictionary lookup, no factory-method indirection. Singletons use double-checked locking against the container's cache field, while transients emit a pure `new` expression.
-
-If a resolution graph depends on runtime booleans or external constructor values, the generated static method carries those inputs explicitly:
-```csharp
-var switched = ISwitchableInterface.Resolve(container, testBool: true);
-var built    = Constructed.Resolve(container, nonInjectedClassArgument: options);
-```
-
-**Null-container mode:** Passing `null` instead of a container instance bypasses the singleton/scoped cache entirely and performs a fresh allocation on every call, while still requiring any runtime inputs needed by the graph:
-```csharp
-// Fresh allocation every time — no singleton cache
-var fresh = ISingleton.Resolve(null);
-var switched = ISwitchableInterface.Resolve(testBool: true);
-```
-
-Collection dependencies (`IEnumerable<T>`, arrays, `List<T>`, `ImmutableArray<T>`, `ReadOnlySpan<T>`) are resolved through the same generated static pipeline, so the extension path and the normal container path construct equivalent object graphs. Direct `Resolve<IEnumerable<T>>()` calls are generated for every registered service type, even when no constructor or source usage referenced that collection shape ahead of time. If the current generated container has no local implementations for a collection element type, collection resolution still falls back to base containers and ASP.NET Core `IServiceProvider` sources.
-
-The static extensions are generated alongside the standard dictionary-based container and require no additional configuration. If the consuming project's language version is below C# 14, the extensions are simply not emitted.
-
-**Opting out:** If you are on C# 14+ but do not want the static extensions (for example, to reduce generated code size or avoid conflicts), set the following property in your `.csproj`:
-```xml
-<PropertyGroup>
-    <FactoryGenerator_EmitStaticExtensions>false</FactoryGenerator_EmitStaticExtensions>
-</PropertyGroup>
-```
+  map.
 
 ### ASP.NET Core Integration
 For web applications, you can integrate FactoryGenerator with the standard `IServiceProvider`.

@@ -171,7 +171,7 @@ public sealed class Consumer
     }
 
     [Test]
-    public void GenericServiceMapsSupportStaticResolutionInheritedFamiliesAndBooleanGates()
+    public void GenericServiceMapsSupportInheritedFamiliesAndBooleanGates()
     {
         var assemblyName = "GenericMapStatic" + Guid.NewGuid().ToString("N");
         var source = $$"""
@@ -202,8 +202,6 @@ public sealed class Consumer(IMap<IKey, object> map)
 
 public static class Probe
 {
-    public static string Static(bool betaEnabled) => Describe(Consumer.Resolve(betaEnabled).Map);
-
     public static string Container(bool betaEnabled) => Describe(new DependencyInjectionContainer(betaEnabled).Resolve<Consumer>().Map);
 
     private static string Describe(IMap<IKey, object> map) =>
@@ -223,11 +221,8 @@ public static class Probe
             .ShouldBeEmpty();
 
         var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
-        foreach (var path in new[] { "Static", "Container" })
-        {
-            probe.GetMethod(path)!.Invoke(null, [false]).ShouldBe("AlphaHandler,null,null", path);
-            probe.GetMethod(path)!.Invoke(null, [true]).ShouldBe("AlphaHandler,BetaHandler,BetaHandler", path);
-        }
+        probe.GetMethod("Container")!.Invoke(null, [false]).ShouldBe("AlphaHandler,null,null");
+        probe.GetMethod("Container")!.Invoke(null, [true]).ShouldBe("AlphaHandler,BetaHandler,BetaHandler");
     }
 
     [Test]
@@ -450,7 +445,7 @@ public sealed class OtherWorker(ILogger<OtherWorker> otherLogger);
     }
 
     [Test]
-    public void ClosedTypedLoggerFactoriesSupportContainersScopesAndStaticResolution()
+    public void ClosedTypedLoggerFactoriesSupportContainersAndScopes()
     {
         var assemblyName = "TypedLogging" + Guid.NewGuid().ToString("N");
         var source = $$"""
@@ -486,15 +481,6 @@ public sealed class LoggingRegistrations
     public ILogger<OtherWorker> OtherLogger(ILoggerFactory loggerFactory)
         => loggerFactory.CreateLogger<OtherWorker>();
 }
-
-public static class StaticResolution
-{
-    public static Worker Create(ILoggerFactory loggerFactory)
-        => Worker.Resolve(null, loggerFactory);
-
-    public static Worker CreateCached(DependencyInjectionContainer container, ILoggerFactory loggerFactory)
-        => Worker.Resolve(container, loggerFactory);
-}
 }
 """;
 
@@ -509,7 +495,6 @@ public static class StaticResolution
         var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!;
         var workerType = assembly.GetType($"{assemblyName}.Worker")!;
         var otherWorkerType = assembly.GetType($"{assemblyName}.OtherWorker")!;
-        var staticResolution = assembly.GetType($"{assemblyName}.StaticResolution")!;
         var factory = new RecordingLoggerFactory();
 
         containerType.GetConstructors()
@@ -535,13 +520,8 @@ public static class StaticResolution
 
             using var scope = container.BeginLifetimeScope();
             workerType.GetProperty("Logger")!.GetValue(scope.Resolve(workerType)).ShouldBeSameAs(logger);
-            var cached = staticResolution.GetMethod("CreateCached")!.Invoke(null, [container, factory]);
-            workerType.GetProperty("Logger")!.GetValue(cached).ShouldBeSameAs(logger);
-
-            var uncached = staticResolution.GetMethod("Create")!.Invoke(null, [factory]);
-            workerType.GetProperty("Logger")!.GetValue(uncached).ShouldNotBeSameAs(logger);
             factory.Categories.ShouldBe([
-                $"{assemblyName}.Worker", $"{assemblyName}.OtherWorker", $"{assemblyName}.Worker"
+                $"{assemblyName}.Worker", $"{assemblyName}.OtherWorker"
             ]);
         }
 
@@ -578,15 +558,6 @@ public sealed class LoggingRegistrations
     public ILogger<TCategory> CreateLogger<TCategory>(ILoggerFactory loggerFactory)
         => loggerFactory.CreateLogger<TCategory>();
 }
-
-public static class StaticResolution
-{
-    public static Worker Create(DependencyInjectionContainer container, ILoggerFactory loggerFactory)
-        => Worker.Resolve(container, loggerFactory);
-
-    public static Worker CreateUncached(ILoggerFactory loggerFactory)
-        => Worker.Resolve(null, loggerFactory);
-}
 }
 """;
 
@@ -601,7 +572,6 @@ public static class StaticResolution
         var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!;
         var workerType = assembly.GetType($"{assemblyName}.Worker")!;
         var otherWorkerType = assembly.GetType($"{assemblyName}.OtherWorker")!;
-        var staticResolution = assembly.GetType($"{assemblyName}.StaticResolution")!;
         var factory = new RecordingLoggerFactory();
 
         using (var container = (IContainer)Activator.CreateInstance(containerType, factory)!)
@@ -619,13 +589,8 @@ public static class StaticResolution
             otherWorkerType.GetProperty("Logger")!.GetValue(otherWorker)
                 .ShouldBeOfType(typeof(Logger<>).MakeGenericType(otherWorkerType));
 
-            var staticWorker = staticResolution.GetMethod("Create")!.Invoke(null, [container, factory]);
-            workerType.GetProperty("Logger")!.GetValue(staticWorker).ShouldBeSameAs(logger);
-            var uncachedWorker = staticResolution.GetMethod("CreateUncached")!.Invoke(null, [factory]);
-            workerType.GetProperty("Logger")!.GetValue(uncachedWorker).ShouldNotBeSameAs(logger);
-
             factory.Categories.ShouldBe([
-                $"{assemblyName}.Worker", $"{assemblyName}.OtherWorker", $"{assemblyName}.Worker"
+                $"{assemblyName}.Worker", $"{assemblyName}.OtherWorker"
             ]);
         }
 
@@ -689,12 +654,6 @@ public sealed class Consumer(ITypedInterface<Alpha> alpha, ITypedInterface<Beta>
 public sealed class StringConsumer(ITypedInterface<string> typed)
 {
 }
-
-public static class StaticResolution
-{
-    public static Consumer Create(DependencyInjectionContainer container)
-        => Consumer.Resolve(container);
-}
 }
 """;
 
@@ -715,7 +674,6 @@ public static class StaticResolution
         var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
         var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!;
         var consumerType = assembly.GetType($"{assemblyName}.Consumer")!;
-        var staticResolution = assembly.GetType($"{assemblyName}.StaticResolution")!;
         var dependencyType = assembly.GetType($"{assemblyName}.Dependency")!;
         var typedInterfaceType = assembly.GetType($"{assemblyName}.ITypedInterface`1")!;
         var typedStringType = typedInterfaceType.MakeGenericType(typeof(string));
@@ -737,10 +695,6 @@ public static class StaticResolution
         alpha.ShouldBeSameAs(consumerType.GetProperty("Alpha")!.GetValue(container.Resolve(consumerType)));
         beta.ShouldBeSameAs(consumerType.GetProperty("Beta")!.GetValue(container.Resolve(consumerType)));
         alpha.ShouldNotBeSameAs(beta);
-
-        var staticConsumer = staticResolution.GetMethod("Create")!.Invoke(null, [container]);
-        consumerType.GetProperty("Alpha")!.GetValue(staticConsumer).ShouldBeSameAs(alpha);
-        consumerType.GetProperty("Beta")!.GetValue(staticConsumer).ShouldBeSameAs(beta);
     }
 
     [Test]
@@ -797,66 +751,6 @@ public sealed class Service
         serviceType.GetProperty("Container")!.GetValue(service).ShouldBeSameAs(container);
     }
 
-    [Test]
-    public void StaticResolutionSharesSingletonsAcrossLifetimeScopes()
-    {
-        var assemblyName = "StaticScopes" + Guid.NewGuid().ToString("N");
-        var source = $$"""
-using FactoryGenerator.Attributes;
-using {{assemblyName}}.Generated;
-
-namespace {{assemblyName}}
-{
-public interface ISingle
-{
-}
-
-[Inject, Singleton]
-public sealed class Single : ISingle
-{
-}
-
-public interface IPerScope
-{
-}
-
-[Inject, Scoped]
-public sealed class PerScope : IPerScope
-{
-}
-
-public static class StaticResolution
-{
-    public static ISingle Single(DependencyInjectionContainer container) => ISingle.Resolve(container);
-    public static IPerScope PerScope(DependencyInjectionContainer container) => IPerScope.Resolve(container);
-}
-}
-""";
-
-        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
-        runResult.Results[0].Exception.ShouldBeNull();
-        outputCompilation.GetDiagnostics()
-            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
-            .ToArray()
-            .ShouldBeEmpty();
-
-        var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
-        var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!;
-        var staticResolution = assembly.GetType($"{assemblyName}.StaticResolution")!;
-        object? Resolve(string method, object container) => staticResolution.GetMethod(method)!.Invoke(null, [container]);
-
-        using var container = (IContainer)Activator.CreateInstance(containerType)!;
-        using var scope = container.BeginLifetimeScope();
-
-        var single = Resolve("Single", scope);
-        single.ShouldBeSameAs(Resolve("Single", container));
-        single.ShouldBeSameAs(container.Resolve(assembly.GetType($"{assemblyName}.ISingle")!));
-        single.ShouldBeSameAs(scope.Resolve(assembly.GetType($"{assemblyName}.ISingle")!));
-
-        var perScope = Resolve("PerScope", scope);
-        perScope.ShouldBeSameAs(scope.Resolve(assembly.GetType($"{assemblyName}.IPerScope")!));
-        perScope.ShouldNotBeSameAs(Resolve("PerScope", container));
-    }
 
     private sealed class RecordingLoggerFactory : ILoggerFactory
     {
@@ -1105,7 +999,7 @@ public static class StaticResolution
         var generatedSource = string.Join(Environment.NewLine, generatorResult.GeneratedSources.Select(sourceResult => sourceResult.SourceText.ToString()));
         generatedSource.ShouldContain("\"feature-flag\"");
         generatedSource.ShouldNotContain("bool feature-flag");
-        generatedSource.ShouldContain("Resolve(DependencyInjectionContainer? container, bool boolean_feature_flag)");
+        generatedSource.ShouldContain("bool boolean_feature_flag");
     }
 
     [Test]
@@ -1145,12 +1039,6 @@ public static class StaticResolution
                                           .ToString();
         declarations.ShouldContain(expectedMessage);
         declarations.ShouldNotContain("null!");
-
-        var staticExtensions = generatorResult.GeneratedSources
-                                              .Single(sourceResult => sourceResult.HintName == $"FactoryGenerator.StaticExtensions/{assemblyName}_IServiceExtensions.g.cs")
-                                              .SourceText
-                                              .ToString();
-        staticExtensions.ShouldContain(expectedMessage);
 
         var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
         var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer");

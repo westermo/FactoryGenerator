@@ -186,43 +186,6 @@ public partial class {ClassName}
                 $"container.{analysis.InterfaceMemberNames[entry.ServiceTypeFullName]}()");
         }
 
-        private static string RenderStaticMap(StaticExtensionSpec spec, StaticEmitContext emit)
-        {
-            var map = spec.Map!;
-            var runtimeArguments = emit.RuntimeArguments(spec).ToList();
-            // Without runtime inputs, the container's own cached map resolves exactly the same graph.
-            var creation = runtimeArguments.Count == 0
-                ? $"container is not null ? container.{map.MemberName}() : new Map(null)"
-                : $"new Map(container, {string.Join(", ", runtimeArguments.Select(argument => argument.Name))})";
-
-            return $@"    internal static {map.ServiceTypeFullName} ResolveCore({BuildStaticMethodParameterList(spec, emit)})
-        => {creation};
-
-    private sealed class Map : {map.ServiceTypeFullName}
-    {{
-        private readonly {ClassName}? container;{string.Concat(runtimeArguments.Select(argument => $"\n        private readonly {argument.Type} {argument.Name};"))}
-
-        public Map({ClassName}? container{string.Concat(runtimeArguments.Select(argument => $", {argument.Type} {argument.Name}"))})
-        {{
-            this.container = container;{string.Concat(runtimeArguments.Select(argument => $"\n            this.{argument.Name} = {argument.Name};"))}
-        }}
-
-{RenderMapMembers(map, entry => ResolveStaticMapEntry(entry, emit), "container")}
-    }}";
-        }
-
-        private static string? ResolveStaticMapEntry(MapEntry entry, StaticEmitContext emit)
-        {
-            if (!emit.Specs.TryGetValue(entry.ServiceTypeFullName, out var serviceSpec))
-                return null;
-
-            var arguments = BuildStaticInvocationArguments(serviceSpec, emit, "container", "new StaticResolveState()");
-            return WhenAvailable(
-                serviceSpec.Possibilities,
-                key => emit.BooleanIdentifiers[key],
-                $"{serviceSpec.ExtensionClassName}.ResolveCore({arguments})");
-        }
-
         /// <summary>
         /// Guards <paramref name="resolve"/> so that a service whose implementations are all <c>[Boolean]</c>-gated
         /// maps to null, instead of throwing, while none of its booleans are set.

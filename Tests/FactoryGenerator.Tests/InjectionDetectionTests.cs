@@ -43,26 +43,8 @@ public class InjectionDetectionTests()
         myContainer.Resolve<Constructed>().NonInjectedClassArgument.ShouldBe(dummy);
     }
 
-    [Test]
-    public void StaticExtensionsPropagateDirectExternalArguments()
-    {
-        var dummy = new NonInjectedClass();
-        Constructed.Resolve(dummy).NonInjectedClassArgument.ShouldBe(dummy);
-    }
 
-    [Test]
-    public void StaticExtensionsPropagateTransitiveExternalArguments()
-    {
-        var dummy = new NonInjectedClass();
-        ConstructedConsumer.Resolve(dummy).Value.NonInjectedClassArgument.ShouldBe(dummy);
-    }
 
-    [Test]
-    public void StaticExtensionsPropagateExternalArgumentsIntoCollections()
-    {
-        var dummy = new NonInjectedClass();
-        ConstructedArrayConsumer.Resolve(dummy).Items.ShouldHaveSingleItem().NonInjectedClassArgument.ShouldBe(dummy);
-    }
 
     [Test]
     [Arguments(true, typeof(EnabledImplementation))]
@@ -73,26 +55,8 @@ public class InjectionDetectionTests()
         myContainer.Resolve<ISwitchableInterface>().ShouldBeOfType(expected);
     }
 
-    [Test]
-    public void StaticExtensionsPropagateDirectBooleanArguments()
-    {
-        ISwitchableInterface.Resolve(true).ShouldBeOfType<EnabledImplementation>();
-        ISwitchableInterface.Resolve(false).ShouldBeOfType<FallbackImplementation>();
-    }
 
-    [Test]
-    public void StaticExtensionsPropagateTransitiveBooleanArguments()
-    {
-        BooleanConsumer.Resolve(true).Value.ShouldBeOfType<EnabledImplementation>();
-        BooleanConsumer.Resolve(false).Value.ShouldBeOfType<FallbackImplementation>();
-    }
 
-    [Test]
-    public void StaticExtensionsPropagateBooleanArgumentsIntoCollections()
-    {
-        SwitchableArrayConsumer.Resolve(false).Items.Count().ShouldBe(1);
-        SwitchableArrayConsumer.Resolve(true).Items.Count().ShouldBe(2);
-    }
 
     [Test]
     public void PickupSingleInjectionFromMethod()
@@ -318,11 +282,6 @@ public class InjectionDetectionTests()
         m_container.Resolve<ArrayConsumer>().Arrays.Count().ShouldBe(3);
     }
 
-    [Test]
-    public void StaticExtensionsResolveCollectionsInNullContainerMode()
-    {
-        ArrayConsumer.Resolve(null).Arrays.Count().ShouldBe(3);
-    }
 
     [Test]
     public void RequestedArraysArePresent()
@@ -406,12 +365,6 @@ public class InjectionDetectionTests()
         newContainer.Resolve<IEnumerable<IFallbackCollectionItem>>().Count().ShouldBe(2);
     }
 
-    [Test]
-    public void StaticExtensionsUseContainerFallbackForCollectionsWithoutLocalImplementations()
-    {
-        var newContainer = new DependencyInjectionContainer(new DummyContainer());
-        FallbackCollectionConsumer.Resolve(newContainer).Items.Count().ShouldBe(2);
-    }
 
     [Test]
     public void ContainerPropgatesRelevantBooleansCreateItself()

@@ -125,7 +125,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
     public IContainer? Base {{ get; }}
     public IContainer? Inheritor {{ get; set; }}
     internal readonly object m_lock = new();
-    internal readonly {ClassName} m_singletonOwner;
+    private readonly {ClassName} m_singletonOwner;
     private Dictionary<Type,Func<object>> m_lookup;
     private Dictionary<Type,Func<object>> m_localCollectionLookup;
     private Dictionary<string,bool> m_booleans;

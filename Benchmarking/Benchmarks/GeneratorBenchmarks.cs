@@ -16,10 +16,8 @@ namespace Benchmarks;
 public class GeneratorBenchmarks
 {
     private ColdGeneratorScenario m_constructorGraph = null!;
-    private ColdGeneratorScenario m_constructorGraphWithStaticExtensions = null!;
     private ColdGeneratorScenario m_noiseHeavyProject = null!;
-    private ColdGeneratorScenario m_featureRichStaticExtensionsDisabled = null!;
-    private ColdGeneratorScenario m_featureRichStaticExtensionsEnabled = null!;
+    private ColdGeneratorScenario m_featureRichGraph = null!;
     private ColdGeneratorScenario m_multiAssemblyOverrideGraph = null!;
     private ColdGeneratorScenario m_manyAssembliesGraph = null!;
     private FeatureRichIncrementalScenario m_featureRichIncremental = null!;
@@ -29,20 +27,16 @@ public class GeneratorBenchmarks
     public void Setup()
     {
         m_constructorGraph = GeneratorBenchmarkScenarioFactory.CreateConstructorGraph(serviceCount: 250);
-        m_constructorGraphWithStaticExtensions = GeneratorBenchmarkScenarioFactory.CreateConstructorGraphWithStaticExtensions(serviceCount: 250);
         m_noiseHeavyProject = GeneratorBenchmarkScenarioFactory.CreateNoiseHeavyProject(serviceCount: 64, noiseTypeCount: 2000);
-        m_featureRichStaticExtensionsDisabled = GeneratorBenchmarkScenarioFactory.CreateFeatureRichGraph(emitStaticExtensions: false);
-        m_featureRichStaticExtensionsEnabled = GeneratorBenchmarkScenarioFactory.CreateFeatureRichGraph(emitStaticExtensions: true);
+        m_featureRichGraph = GeneratorBenchmarkScenarioFactory.CreateFeatureRichGraph();
         m_multiAssemblyOverrideGraph = GeneratorBenchmarkScenarioFactory.CreateMultiAssemblyOverrideGraph(baseServiceCount: 128, overrideCount: 16);
         m_manyAssembliesGraph = GeneratorBenchmarkScenarioFactory.CreateManyAssembliesGraph(assemblyCount: 25, typesPerAssembly: 2);
         m_featureRichIncremental = GeneratorBenchmarkScenarioFactory.CreateFeatureRichIncrementalScenario();
         m_referenceAssemblyIncremental = GeneratorBenchmarkScenarioFactory.CreateReferenceAssemblyIncrementalScenario();
 
         GeneratorBenchmarkHarness.Validate(m_constructorGraph);
-        GeneratorBenchmarkHarness.Validate(m_constructorGraphWithStaticExtensions);
         GeneratorBenchmarkHarness.Validate(m_noiseHeavyProject);
-        GeneratorBenchmarkHarness.Validate(m_featureRichStaticExtensionsDisabled);
-        GeneratorBenchmarkHarness.Validate(m_featureRichStaticExtensionsEnabled);
+        GeneratorBenchmarkHarness.Validate(m_featureRichGraph);
         GeneratorBenchmarkHarness.Validate(m_multiAssemblyOverrideGraph);
         GeneratorBenchmarkHarness.Validate(m_manyAssembliesGraph);
     }
@@ -50,23 +44,11 @@ public class GeneratorBenchmarks
     [Benchmark]
     public int Cold_ConstructorGraph() => GeneratorBenchmarkHarness.RunCold(m_constructorGraph);
 
-    /// <summary>
-    /// Same 250-service linear dependency chain as <see cref="Cold_ConstructorGraph"/>, but with
-    /// static extensions enabled — isolates PropagateStaticExtensionRequirements's fixed-point-loop
-    /// cost (a hypothesized, previously-untested scaling risk for long chains) from the ordinary
-    /// per-injection processing cost already captured by Cold_ConstructorGraph.
-    /// </summary>
-    [Benchmark]
-    public int Cold_ConstructorGraph_StaticExtensionsEnabled() => GeneratorBenchmarkHarness.RunCold(m_constructorGraphWithStaticExtensions);
-
     [Benchmark]
     public int Cold_NoiseHeavyProject() => GeneratorBenchmarkHarness.RunCold(m_noiseHeavyProject);
 
     [Benchmark]
-    public int Cold_FeatureRichGraph_StaticExtensionsDisabled() => GeneratorBenchmarkHarness.RunCold(m_featureRichStaticExtensionsDisabled);
-
-    [Benchmark]
-    public int Cold_FeatureRichGraph_StaticExtensionsEnabled() => GeneratorBenchmarkHarness.RunCold(m_featureRichStaticExtensionsEnabled);
+    public int Cold_FeatureRichGraph() => GeneratorBenchmarkHarness.RunCold(m_featureRichGraph);
 
     [Benchmark]
     public int Cold_MultiAssemblyOverrideGraph() => GeneratorBenchmarkHarness.RunCold(m_multiAssemblyOverrideGraph);
@@ -219,8 +201,7 @@ internal static class GeneratorBenchmarkHarness
 internal static class GeneratorBenchmarkScenarioFactory
 {
     private static readonly ImmutableArray<MetadataReference> s_metadataReferences = CreateMetadataReferences();
-    private static readonly AnalyzerConfigOptionsProvider s_staticExtensionsEnabledOptions = new BenchmarkAnalyzerConfigOptionsProvider(true);
-    private static readonly AnalyzerConfigOptionsProvider s_staticExtensionsDisabledOptions = new BenchmarkAnalyzerConfigOptionsProvider(false);
+    private static readonly AnalyzerConfigOptionsProvider s_options = new BenchmarkAnalyzerConfigOptionsProvider();
 
     public static ColdGeneratorScenario CreateConstructorGraph(int serviceCount)
     {
@@ -228,23 +209,7 @@ internal static class GeneratorBenchmarkScenarioFactory
             "GeneratorConstructorGraphBenchmarks",
             new BenchmarkSourceDocument("ConstructorGraph.cs", BuildConstructorGraphSource("GeneratorConstructorGraphInput", serviceCount)));
 
-        return new ColdGeneratorScenario(compilation, s_staticExtensionsDisabledOptions);
-    }
-
-    /// <summary>
-    /// Same long linear dependency chain as <see cref="CreateConstructorGraph"/>, but with static
-    /// extensions enabled. Exists to directly measure whether
-    /// <c>PropagateStaticExtensionRequirements</c>'s fixed-point loop (which can take one iteration
-    /// per hop of a dependency chain to converge) scales poorly with chain length, rather than
-    /// leaving that as an untested hypothesis.
-    /// </summary>
-    public static ColdGeneratorScenario CreateConstructorGraphWithStaticExtensions(int serviceCount)
-    {
-        var compilation = CreateCompilation(
-            "GeneratorConstructorGraphStaticExtensionsBenchmarks",
-            new BenchmarkSourceDocument("ConstructorGraph.cs", BuildConstructorGraphSource("GeneratorConstructorGraphStaticExtensionsInput", serviceCount)));
-
-        return new ColdGeneratorScenario(compilation, s_staticExtensionsEnabledOptions);
+        return new ColdGeneratorScenario(compilation, s_options);
     }
 
     public static ColdGeneratorScenario CreateNoiseHeavyProject(int serviceCount, int noiseTypeCount)
@@ -254,19 +219,19 @@ internal static class GeneratorBenchmarkScenarioFactory
             new BenchmarkSourceDocument("ConstructorGraph.cs", BuildConstructorGraphSource("GeneratorNoiseInput", serviceCount)),
             new BenchmarkSourceDocument("Noise.cs", BuildNoiseSource("GeneratorNoiseInput", noiseTypeCount)));
 
-        return new ColdGeneratorScenario(compilation, s_staticExtensionsDisabledOptions);
+        return new ColdGeneratorScenario(compilation, s_options);
     }
 
-    public static ColdGeneratorScenario CreateFeatureRichGraph(bool emitStaticExtensions)
+    public static ColdGeneratorScenario CreateFeatureRichGraph()
     {
         var compilation = CreateCompilation(
-            emitStaticExtensions ? "GeneratorFeatureRichStaticExtensionsBenchmarks" : "GeneratorFeatureRichBenchmarks",
+            "GeneratorFeatureRichBenchmarks",
             new BenchmarkSourceDocument(
                 "FeatureGraph.cs",
                 BuildFeatureRichSource("GeneratorFeatureRichInput", includeAdditionalExternalParameter: false, includeExtraWidgetInjection: false, labelDefault: "default", retryCountDefault: 3)),
             new BenchmarkSourceDocument("Utilities.cs", BuildUtilitySource("GeneratorFeatureRichInput", utilitySuffix: "Baseline")));
 
-        return new ColdGeneratorScenario(compilation, emitStaticExtensions ? s_staticExtensionsEnabledOptions : s_staticExtensionsDisabledOptions);
+        return new ColdGeneratorScenario(compilation, s_options);
     }
 
     public static ColdGeneratorScenario CreateMultiAssemblyOverrideGraph(int baseServiceCount, int overrideCount)
@@ -283,7 +248,7 @@ internal static class GeneratorBenchmarkScenarioFactory
             baseReference,
             new BenchmarkSourceDocument("DerivedServices.cs", BuildOverrideDerivedSource(baseAssemblyName, derivedAssemblyName, baseServiceCount, overrideCount)));
 
-        return new ColdGeneratorScenario(derivedCompilation, s_staticExtensionsDisabledOptions);
+        return new ColdGeneratorScenario(derivedCompilation, s_options);
     }
 
     /// <summary>
@@ -312,7 +277,7 @@ internal static class GeneratorBenchmarkScenarioFactory
                 priorReferences = priorReferences.Add(EmitReference(compilation));
         }
 
-        return new ColdGeneratorScenario(compilation, s_staticExtensionsDisabledOptions);
+        return new ColdGeneratorScenario(compilation, s_options);
     }
 
     public static FeatureRichIncrementalScenario CreateFeatureRichIncrementalScenario()
@@ -340,7 +305,7 @@ internal static class GeneratorBenchmarkScenarioFactory
                 "FeatureGraph.cs", BuildFeatureRichSource(assemblyName, includeAdditionalExternalParameter: false, includeExtraWidgetInjection: true, labelDefault: "default", retryCountDefault: 3)),
             new BenchmarkSourceDocument("Utilities.cs", BuildUtilitySource(assemblyName, utilitySuffix: "Baseline")));
 
-        var baselineScenario = new ColdGeneratorScenario(baselineCompilation, s_staticExtensionsEnabledOptions);
+        var baselineScenario = new ColdGeneratorScenario(baselineCompilation, s_options);
         var warmDriver = GeneratorBenchmarkHarness.WarmAndValidate(baselineScenario);
         GeneratorBenchmarkHarness.Validate(GeneratorBenchmarkHarness.WarmAndValidate(baselineScenario), unrelatedEditCompilation);
         GeneratorBenchmarkHarness.Validate(GeneratorBenchmarkHarness.WarmAndValidate(baselineScenario), injectedSignatureEditCompilation);
@@ -375,7 +340,7 @@ internal static class GeneratorBenchmarkScenarioFactory
             EmitReference(changedBaseCompilation),
             new BenchmarkSourceDocument("DerivedServices.cs", BuildReferenceDerivedSource(baseAssemblyName, derivedAssemblyName)));
 
-        var baselineScenario = new ColdGeneratorScenario(baselineCompilation, s_staticExtensionsEnabledOptions);
+        var baselineScenario = new ColdGeneratorScenario(baselineCompilation, s_options);
         var warmDriver = GeneratorBenchmarkHarness.WarmAndValidate(baselineScenario);
         GeneratorBenchmarkHarness.Validate(GeneratorBenchmarkHarness.WarmAndValidate(baselineScenario), changedCompilation);
 
@@ -840,13 +805,10 @@ internal sealed class BenchmarkSourceDocument(string fileName, string source)
     public string Source { get; } = source;
 }
 
-internal sealed class BenchmarkAnalyzerConfigOptionsProvider(bool emitStaticExtensions) : AnalyzerConfigOptionsProvider
+internal sealed class BenchmarkAnalyzerConfigOptionsProvider : AnalyzerConfigOptionsProvider
 {
     private readonly AnalyzerConfigOptions m_globalOptions = new DictionaryAnalyzerConfigOptions(
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["build_property.FactoryGenerator_EmitStaticExtensions"] = emitStaticExtensions ? "true" : "false"
-        });
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
 
     public override AnalyzerConfigOptions GlobalOptions => m_globalOptions;
 
