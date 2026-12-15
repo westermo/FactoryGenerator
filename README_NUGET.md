@@ -7,4 +7,4 @@ with [Autofac](https://autofac.org/) beyond syntax choices.
 - **ASP.NET Core Integration:** Seamlessly integrate your source-generated container with the standard ASP.NET Core web pipeline.
 - **Static Extensions (C# 14+):** On .NET 10 and later, every registered interface gains a static ```Resolve``` method that inlines the full construction chain — no dictionary, no virtual dispatch.
 - **Generic Service Maps:** Inject ```IMap<TKey, TResult>``` to resolve a registered closed generic service from a key value or type argument, without runtime type dictionaries.
-- **Plugin Architecture:** Load AOT-compiled plugin assemblies at runtime and chain their containers together without reflection.
+- **Plugin Architecture:** Chain generated containers without reflection. Native AOT apps can select plugins linked at publish time.

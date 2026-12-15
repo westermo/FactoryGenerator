@@ -35,6 +35,17 @@ jobs:
         run: dotnet build FactoryGenerator.sln --no-restore --configuration Release
       - name: Test
         run: dotnet test --no-build --no-restore --configuration Release --solution FactoryGenerator.sln
+      - name: Smoke test Native AOT plugin sample
+        run: |
+          dotnet publish Samples/NativeAotPlugins/Host/Host.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/native-aot-plugins"
+          dotnet publish Samples/NativeAotPlugins/NativeGreetingPlugin/NativeGreetingPlugin.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/native-aot-plugins/plugins"
+          sample="$RUNNER_TEMP/native-aot-plugins/NativeAotPlugins"
+          host_output=$("$sample")
+          test "$host_output" = 'Hello from the host, FactoryGenerator!'
+          plugin_output=$("$sample" --plugin)
+          test "$plugin_output" = 'Hello from the plugin, FactoryGenerator!'
+          native_plugin_output=$("$sample" --plugin-dir "$RUNNER_TEMP/native-aot-plugins/plugins")
+          test "$native_plugin_output" = 'Hello from a native plugin DLL, FactoryGenerator!'
 
   pack:
     runs-on: ubuntu-latest
