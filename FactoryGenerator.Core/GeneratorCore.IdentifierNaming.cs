@@ -97,9 +97,10 @@ namespace FactoryGenerator
 
         internal static string ReserveUniqueName(HashSet<string> usedNames, string candidate)
         {
-            for (var suffix = 1; !usedNames.Add(candidate); suffix++)
-                candidate = $"{candidate}_{suffix}";
-            return candidate;
+            var name = candidate;
+            for (var suffix = 1; !usedNames.Add(name); suffix++)
+                name = $"{candidate}_{suffix}";
+            return name;
         }
 
         internal static string GetSanitizedIdentifier(string value, string prefix)

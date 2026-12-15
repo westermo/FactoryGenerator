@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 
 namespace FactoryGenerator
 {
-    public static class SymbolUtility
+    internal static class SymbolUtility
     {
         public static IEnumerable<INamedTypeSymbol> GetAllTypes(INamespaceSymbol root)
         {

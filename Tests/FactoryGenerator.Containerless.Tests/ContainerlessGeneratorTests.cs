@@ -1,0 +1,383 @@
+using Shouldly;
+
+namespace FactoryGenerator.Containerless.Tests;
+
+public class ContainerlessGeneratorTests
+{
+    [Test]
+    public void ResolveSharesSingletonsGivesEachConsumerItsOwnTransientAndDisposesInReverseOrder()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Entries { get; } = new();
+            }
+
+            public interface IApp
+            {
+                string Describe();
+                int Count { get; set; }
+                event EventHandler? Changed;
+                T Echo<T>(T value) where T : class;
+                bool TryGet(out string text);
+            }
+
+            public interface IClock;
+
+            public interface IHelper
+            {
+                IClock Clock { get; }
+            }
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock, IDisposable
+            {
+                public void Dispose() => Log.Entries.Add("Clock");
+            }
+
+            [Inject]
+            public sealed class Helper(IClock clock) : IHelper, IDisposable
+            {
+                public IClock Clock => clock;
+                public void Dispose() => Log.Entries.Add("Helper");
+            }
+
+            [Inject]
+            public sealed class App(IHelper first, IHelper second, IClock clock) : IApp, IAsyncDisposable
+            {
+                public string Describe() => $"{ReferenceEquals(first, second)}|{ReferenceEquals(first.Clock, clock)}|{ReferenceEquals(second.Clock, clock)}";
+                public int Count { get; set; }
+                public event EventHandler? Changed;
+                public void Raise() => Changed?.Invoke(this, EventArgs.Empty);
+                public T Echo<T>(T value) where T : class => value;
+                public bool TryGet(out string text)
+                {
+                    text = "ok";
+                    return true;
+                }
+
+                public ValueTask DisposeAsync()
+                {
+                    Log.Entries.Add("App");
+                    return default;
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var root = IApp.Resolve();
+                    root.Count = 3;
+                    var raised = 0;
+                    root.Changed += (_, _) => raised++;
+                    ((App)root.Value).Raise();
+                    root.TryGet(out var text);
+                    var description = $"{root.Describe()}|{root.Count}|{raised}|{root.Echo("echo")}|{text}|{root.Value is App}";
+                    root.Dispose();
+                    root.Dispose();
+                    return description + "|" + string.Join(",", Log.Entries);
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("False|True|True|3|1|echo|ok|True|App,Helper,Helper,Clock");
+    }
+
+    [Test]
+    public void RuntimeKeysSelectImplementationsAndOnlyWhatIsNeededIsConstructed()
+    {
+        var assembly = Harness.Load("""
+            using System.Collections.Generic;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Built { get; } = new();
+            }
+
+            public interface IApp
+            {
+                string Name { get; }
+            }
+
+            public interface IStore
+            {
+                string Name { get; }
+            }
+
+            public interface IExpensive;
+
+            [Inject, Singleton]
+            public sealed class Expensive : IExpensive
+            {
+                public Expensive() => Log.Built.Add("Expensive");
+            }
+
+            [Inject]
+            public sealed class MemoryStore : IStore
+            {
+                public string Name => "Memory";
+            }
+
+            [Inject, Boolean("UseDisk")]
+            public sealed class DiskStore(IExpensive expensive) : IStore
+            {
+                public string Name => "Disk";
+            }
+
+            [Inject]
+            public sealed class App(IStore store) : IApp
+            {
+                public string Name => store.Name;
+            }
+
+            public static class Probe
+            {
+                public static string Run(bool useDisk)
+                {
+                    Log.Built.Clear();
+                    using var root = IApp.Resolve(useDisk);
+                    return root.Name + ":" + string.Join(",", Log.Built);
+                }
+            }
+            """);
+
+        assembly.Probe(false).ShouldBe("Memory:");
+        assembly.Probe(true).ShouldBe("Disk:Expensive");
+    }
+
+    [Test]
+    public void CollectionsAreFixedArraysThatLeaveOutTheirCompositeAndHonourKeys()
+    {
+        var assembly = Harness.Load("""
+            using System.Collections.Generic;
+            using System.Linq;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp
+            {
+                string Run();
+            }
+
+            public interface IHandler
+            {
+                string Handle();
+            }
+
+            [Inject, Singleton]
+            public sealed class First : IHandler
+            {
+                public string Handle() => "First";
+            }
+
+            [Inject]
+            public sealed class Second : IHandler
+            {
+                public string Handle() => "Second";
+            }
+
+            [Inject, Boolean("Extra")]
+            public sealed class Extra : IHandler
+            {
+                public string Handle() => "Extra";
+            }
+
+            [Inject, Self]
+            public sealed class Composite(IEnumerable<IHandler> handlers) : IHandler
+            {
+                public IHandler[] Handlers { get; } = handlers.ToArray();
+                public string Handle() => string.Join("+", Handlers.Select(handler => handler.Handle()).Order());
+            }
+
+            [Inject]
+            public sealed class App(Composite composite, IHandler[] all, List<IHandler> list) : IApp
+            {
+                public string Run()
+                {
+                    var names = string.Join(",", all.Select(handler => handler.GetType().Name).Order());
+                    var sharedFirst = ReferenceEquals(composite.Handlers.OfType<First>().Single(), all.OfType<First>().Single());
+                    return $"{composite.Handle()}|{names}|{list.Count}|{sharedFirst}";
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run(bool extra)
+                {
+                    using var root = IApp.Resolve(extra);
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe(false).ShouldBe("First+Second|Composite,First,Second|3|True");
+        assembly.Probe(true).ShouldBe("Extra+First+Second|Composite,Extra,First,Second|4|True");
+    }
+
+    [Test]
+    public void ExternalValuesBecomeResolveParametersAndFactoryMembersAreUsed()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public sealed class Settings(string name)
+            {
+                public string Name => name;
+            }
+
+            public interface IGreeter
+            {
+                string Greet();
+            }
+
+            public interface IApp
+            {
+                string Run();
+            }
+
+            public sealed class Greeter(string name) : IGreeter
+            {
+                public string Greet() => "Hello " + name;
+            }
+
+            [Inject, Self, Singleton]
+            public sealed class GreeterFactory(Settings settings)
+            {
+                [Inject]
+                public IGreeter Create() => new Greeter(settings.Name);
+            }
+
+            [Inject]
+            public sealed class App(IGreeter greeter) : IApp
+            {
+                public string Run() => greeter.Greet();
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    using var root = IApp.Resolve(new Settings("World"));
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("Hello World");
+    }
+
+    [Test]
+    public void MembersClashingWithTheRootAreImplementedExplicitly()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface INamed
+            {
+                string Name { get; }
+            }
+
+            public interface IApp : INamed
+            {
+                string Value { get; }
+                new int Name { get; }
+            }
+
+            [Inject]
+            public sealed class App : IApp
+            {
+                public string Value => "inner";
+                public int Name => 42;
+                string INamed.Name => "named";
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    using var root = IApp.Resolve();
+                    IApp app = root;
+                    INamed named = root;
+                    return $"{root.Value is App}|{app.Value}|{root.Name}|{named.Name}";
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("True|inner|42|named");
+    }
+
+    [Test]
+    [Arguments("CycleThroughServices")]
+    [Arguments("CycleThroughCollection")]
+    [Arguments("EntryPointIsAClass")]
+    [Arguments("EntryPointWithoutImplementation")]
+    [Arguments("ContainerDependency")]
+    public void InvalidWorldsAreReportedAtCompileTime(string scenario)
+    {
+        var (body, expected) = scenario switch
+        {
+            "CycleThroughServices" => ("""
+                [assembly: EntryPoint<Sample.IA>]
+                namespace Sample;
+                public interface IA;
+                public interface IB;
+                [Inject] public sealed class A(IB b) : IA;
+                [Inject] public sealed class B(IA a) : IB;
+                """, "FG003"),
+            "CycleThroughCollection" => ("""
+                using System.Collections.Generic;
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IHandler;
+                [Inject] public sealed class App(IEnumerable<IHandler> handlers) : IApp;
+                [Inject] public sealed class Handler(IApp app) : IHandler;
+                """, "FG003"),
+            "EntryPointIsAClass" => ("""
+                [assembly: EntryPoint<Sample.App>]
+                namespace Sample;
+                [Inject, Self] public sealed class App;
+                """, "FG006"),
+            "EntryPointWithoutImplementation" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                """, "FG007"),
+            "ContainerDependency" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                [Inject] public sealed class App(FactoryGenerator.IContainer container) : IApp;
+                """, "FG009"),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+        };
+
+        Harness.DiagnosticIds("using FactoryGenerator.Attributes;\n" + body).ShouldBe([expected]);
+    }
+}
