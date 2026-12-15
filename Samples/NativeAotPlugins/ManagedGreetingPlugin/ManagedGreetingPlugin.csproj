@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Shared with the host: don't copy them into the plugin output, so the host's loaded copies are used. -->
+        <ProjectReference Include="..\Contracts\Contracts.csproj" Private="false" ExcludeAssets="runtime" />
+        <ProjectReference Include="..\..\..\FactoryGenerator.Attributes\FactoryGenerator.Attributes.csproj" Private="false" ExcludeAssets="runtime" />
+        <ProjectReference Include="..\..\..\FactoryGenerator\FactoryGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+</Project>

@@ -362,7 +362,7 @@ If a request-scoped FactoryGenerator service only implements `IAsyncDisposable`,
 ### Plugin / AOT Container Loading
 FactoryGenerator supports a plugin architecture where multiple assemblies each generate their own container, and these containers are chained together at runtime.
 
-For Native AOT, see the [Native AOT plugin sample](Samples/NativeAotPlugins/README.md). It shows plugins linked into the native executable at publish time, as well as a plugin published as a separate Native AOT shared library and loaded from a folder. Native AOT does not support loading additional managed assemblies with `Assembly.LoadFrom`; the dynamic loading example below is for JIT-based applications only.
+For Native AOT, see the [Native AOT plugin sample](Samples/NativeAotPlugins/README.md). It shows plugins linked into the native executable at publish time, as well as a plugin published as a separate Native AOT shared library and loaded from a folder. For comparison, it also includes a JIT host that loads managed plugin DLLs from a folder. Native AOT does not support loading additional managed assemblies with `Assembly.LoadFrom`; the dynamic loading example below is for JIT-based applications only.
 
 Every assembly that uses the FactoryGenerator source generator automatically gets a ```ContainerEntryPoint``` class with a ```[ModuleInitializer]``` that registers a container factory in the global ```ContainerRegistry```. The chaining model looks like this:
 

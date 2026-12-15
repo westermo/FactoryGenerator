@@ -46,6 +46,12 @@ jobs:
           test "$plugin_output" = 'Hello from the plugin, FactoryGenerator!'
           native_plugin_output=$("$sample" --plugin-dir "$RUNNER_TEMP/native-aot-plugins/plugins")
           test "$native_plugin_output" = 'Hello from a native plugin DLL, FactoryGenerator!'
+      - name: Smoke test managed plugin sample
+        run: |
+          dotnet publish Samples/NativeAotPlugins/ManagedHost/ManagedHost.csproj --configuration Release --output "$RUNNER_TEMP/managed-plugins"
+          dotnet publish Samples/NativeAotPlugins/ManagedGreetingPlugin/ManagedGreetingPlugin.csproj --configuration Release --output "$RUNNER_TEMP/managed-plugins/plugins"
+          plugin_output=$(dotnet "$RUNNER_TEMP/managed-plugins/ManagedPlugins.dll" --plugin-dir "$RUNNER_TEMP/managed-plugins/plugins")
+          test "$plugin_output" = 'Hello from a managed plugin DLL, FactoryGenerator!'
 
   pack:
     runs-on: ubuntu-latest

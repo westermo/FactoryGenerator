@@ -55,10 +55,35 @@ Hello from a native plugin DLL, FactoryGenerator!
 
 The native plugin can be rebuilt and redeployed without republishing the host, as long as it keeps exporting `fg_plugin_greet`.
 
+## Comparison: managed plugins with a JIT host
+
+[`ManagedHost`](ManagedHost/Program.cs) is a regular framework-dependent host, without Native AOT, built from the same `HostServices` container. It loads managed plugin DLLs from a folder with `Assembly.LoadFrom`, runs each assembly's module initializer so its generated `ContainerEntryPoint` registers, and then chains the plugin containers onto the host container with `ContainerRegistry.BuildChain`.
+
+Because host and plugin share one runtime, they also share the `Contracts` and `FactoryGenerator.Attributes` types. [`ManagedGreetingPlugin`](ManagedGreetingPlugin/ManagedGreeting.cs) can therefore override `IGreeting` and get `IGreetingContext` directly from the host container, just like the linked `GreetingPlugin`, with no C ABI in between. Its project references the shared assemblies with `Private="false"` and `ExcludeAssets="runtime"`, so the plugin folder contains only the plugin DLL and the host's loaded copies are used.
+
+```powershell
+$out = ".\artifacts\managed-plugins"
+dotnet publish .\Samples\NativeAotPlugins\ManagedHost\ManagedHost.csproj -c Release -o $out
+dotnet publish .\Samples\NativeAotPlugins\ManagedGreetingPlugin\ManagedGreetingPlugin.csproj -c Release -o "$out\plugins"
+
+dotnet "$out\ManagedPlugins.dll"                             # Hello from the host, FactoryGenerator!
+dotnet "$out\ManagedPlugins.dll" --plugin-dir "$out\plugins" # Hello from a managed plugin DLL, FactoryGenerator!
+```
+
+| | Linked plugin (AOT) | Native plugin DLL (AOT) | Managed plugin DLL (JIT) |
+|---|---|---|---|
+| Added without republishing the host | No | Yes | Yes |
+| Shares types and containers with the host | Yes | No, C ABI only | Yes |
+| Chained with `ContainerRegistry.BuildChain` | Yes | No | Yes |
+| Host startup and size | Native AOT | Native AOT, plus a runtime per plugin | Requires the .NET runtime and JIT |
+| Can be unloaded | No | No | With a collectible `AssemblyLoadContext` |
+
 ## Projects
 
 - [`Contracts`](Contracts/GreetingContracts.cs) defines `IGreeting` and `IGreetingContext`.
 - [`HostServices`](HostServices/HostGreeting.cs) generates the base container with a default `IGreeting` and a singleton `IGreetingContext`.
 - [`GreetingPlugin`](GreetingPlugin/PluginGreeting.cs) generates a separate container that overrides `IGreeting` and receives `IGreetingContext` from the base container, without referencing `HostServices`.
 - [`NativeGreetingPlugin`](NativeGreetingPlugin/Exports.cs) is a standalone Native AOT shared library with its own generated container.
-- [`Host`](Host/Program.cs) is the composition root. It references `HostServices` and `GreetingPlugin` but not `NativeGreetingPlugin`.
+- [`Host`](Host/Program.cs) is the Native AOT composition root. It references `HostServices` and `GreetingPlugin` but not `NativeGreetingPlugin`.
+- [`ManagedGreetingPlugin`](ManagedGreetingPlugin/ManagedGreeting.cs) is a regular managed plugin DLL, loaded by `ManagedHost`.
+- [`ManagedHost`](ManagedHost/Program.cs) is the JIT composition root for comparison. It references only `HostServices`.
