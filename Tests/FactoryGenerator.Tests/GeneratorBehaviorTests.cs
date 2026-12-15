@@ -743,6 +743,121 @@ public static class StaticResolution
         consumerType.GetProperty("Beta")!.GetValue(staticConsumer).ShouldBeSameAs(beta);
     }
 
+    [Test]
+    public void OnlyIContainerParametersReceiveTheContainerItself()
+    {
+        var assemblyName = "ContainerParameter" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace {{assemblyName}}
+{
+public interface IContainerFactory
+{
+}
+
+public sealed class ContainerFactory : IContainerFactory
+{
+}
+
+[Inject, Self]
+public sealed class Service
+{
+    public Service(IContainerFactory factory, IContainer container)
+    {
+        Factory = factory;
+        Container = container;
+    }
+
+    public IContainerFactory Factory { get; }
+    public IContainer Container { get; }
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
+        var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!;
+        var factoryType = assembly.GetType($"{assemblyName}.IContainerFactory")!;
+        var serviceType = assembly.GetType($"{assemblyName}.Service")!;
+        var factory = Activator.CreateInstance(assembly.GetType($"{assemblyName}.ContainerFactory")!)!;
+        var constructor = containerType.GetConstructors()
+            .Single(candidate => candidate.GetParameters().Any(parameter => parameter.ParameterType == factoryType));
+        using var container = (IContainer)constructor.Invoke([factory]);
+
+        var service = container.Resolve(serviceType);
+        serviceType.GetProperty("Factory")!.GetValue(service).ShouldBeSameAs(factory);
+        serviceType.GetProperty("Container")!.GetValue(service).ShouldBeSameAs(container);
+    }
+
+    [Test]
+    public void StaticResolutionSharesSingletonsAcrossLifetimeScopes()
+    {
+        var assemblyName = "StaticScopes" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+
+namespace {{assemblyName}}
+{
+public interface ISingle
+{
+}
+
+[Inject, Singleton]
+public sealed class Single : ISingle
+{
+}
+
+public interface IPerScope
+{
+}
+
+[Inject, Scoped]
+public sealed class PerScope : IPerScope
+{
+}
+
+public static class StaticResolution
+{
+    public static ISingle Single(DependencyInjectionContainer container) => ISingle.Resolve(container);
+    public static IPerScope PerScope(DependencyInjectionContainer container) => IPerScope.Resolve(container);
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var assembly = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation));
+        var containerType = assembly.GetType($"{assemblyName}.Generated.DependencyInjectionContainer")!;
+        var staticResolution = assembly.GetType($"{assemblyName}.StaticResolution")!;
+        object? Resolve(string method, object container) => staticResolution.GetMethod(method)!.Invoke(null, [container]);
+
+        using var container = (IContainer)Activator.CreateInstance(containerType)!;
+        using var scope = container.BeginLifetimeScope();
+
+        var single = Resolve("Single", scope);
+        single.ShouldBeSameAs(Resolve("Single", container));
+        single.ShouldBeSameAs(container.Resolve(assembly.GetType($"{assemblyName}.ISingle")!));
+        single.ShouldBeSameAs(scope.Resolve(assembly.GetType($"{assemblyName}.ISingle")!));
+
+        var perScope = Resolve("PerScope", scope);
+        perScope.ShouldBeSameAs(scope.Resolve(assembly.GetType($"{assemblyName}.IPerScope")!));
+        perScope.ShouldNotBeSameAs(Resolve("PerScope", container));
+    }
+
     private sealed class RecordingLoggerFactory : ILoggerFactory
     {
         public System.Collections.Generic.List<string> Categories { get; } = [];

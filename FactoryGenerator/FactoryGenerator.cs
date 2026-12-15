@@ -34,6 +34,9 @@ namespace FactoryGenerator
         private const string ClassName = "DependencyInjectionContainer";
         private const string LifetimeName = "LifetimeScope";
 
+        /// <summary>External parameters of exactly this type receive the resolving container itself.</summary>
+        private const string ContainerInterfaceName = "FactoryGenerator.IContainer";
+
         internal const string ScanStepName = "Scan";
         internal const string AnalysisStepName = "Analysis";
 

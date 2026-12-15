@@ -125,7 +125,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
     public IContainer? Base {{ get; }}
     public IContainer? Inheritor {{ get; set; }}
     internal readonly object m_lock = new();
-    private readonly {ClassName} m_singletonOwner;
+    internal readonly {ClassName} m_singletonOwner;
     private Dictionary<Type,Func<object>> m_lookup;
     private Dictionary<Type,Func<object>> m_localCollectionLookup;
     private Dictionary<string,bool> m_booleans;
@@ -246,7 +246,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                     continue;
                 }
 
-                if (parameter.TypeFullName.Contains("IContainer"))
+                if (parameter.LookupTypeName == ContainerInterfaceName)
                 {
                     log.Log(LogLevel.Debug, $"Registering {parameter.Name} as Self");
                     declarations[parameter.Name] = $"private IContainer {parameter.Name} => this;";

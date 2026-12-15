@@ -446,8 +446,12 @@ namespace FactoryGenerator
                 {field} = value;
                 return value;"
                     : $"return {field} = {create};";
+                // Singletons live on the root container, so every lifetime scope shares one instance.
+                var useOwner = injection.Singleton
+                    ? "\n            container = container.m_singletonOwner;"
+                    : string.Empty;
                 body = $@"        if (container is not null)
-        {{
+        {{{useOwner}
             var cached = {field};
             if (cached is not null)
                 return cached;
