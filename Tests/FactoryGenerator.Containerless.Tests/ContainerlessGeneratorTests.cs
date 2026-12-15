@@ -374,6 +374,95 @@ public class ContainerlessGeneratorTests
     }
 
     [Test]
+    public void FuncBuildsPerCallForTheCallerAndLazyBuildsOnceForTheWorld()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Built { get; } = new();
+                public static List<string> Disposed { get; } = new();
+            }
+
+            public interface IApp
+            {
+                string Run();
+            }
+
+            public interface IWidget
+            {
+                int Id { get; }
+            }
+
+            public interface IClock;
+            public interface IExpensive;
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock
+            {
+                public Clock() => Log.Built.Add("Clock");
+            }
+
+            [Inject]
+            public sealed class Widget : IWidget, IDisposable
+            {
+                private static int s_next;
+
+                public Widget(IClock clock)
+                {
+                    Id = ++s_next;
+                    Log.Built.Add("Widget");
+                }
+
+                public int Id { get; }
+                public void Dispose() => Log.Disposed.Add("Widget" + Id);
+            }
+
+            [Inject, Singleton]
+            public sealed class Expensive : IExpensive, IDisposable
+            {
+                public Expensive(IClock clock) => Log.Built.Add("Expensive");
+                public void Dispose() => Log.Disposed.Add("Expensive");
+            }
+
+            [Inject]
+            public sealed class App(IClock clock, Func<IWidget> widgets, Lazy<IExpensive> expensive, Lazy<IExpensive> sameExpensive, Lazy<IWidget> lazyWidget) : IApp
+            {
+                public string Run()
+                {
+                    var before = string.Join(",", Log.Built);
+                    var first = widgets();
+                    var second = widgets();
+                    var shared = ReferenceEquals(expensive.Value, sameExpensive.Value);
+                    _ = lazyWidget.Value;
+                    _ = lazyWidget.Value;
+                    return $"{before}|{first.Id != second.Id}|{shared}|{string.Join(",", Log.Built)}";
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var root = IApp.Resolve();
+                    var result = root.Run();
+                    root.Dispose();
+                    return result + "|" + string.Join(",", Log.Disposed);
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("Clock|True|True|Clock,Widget,Widget,Expensive,Widget|Widget3,Expensive");
+    }
+
+    [Test]
     public void MembersClashingWithTheRootAreImplementedExplicitly()
     {
         var assembly = Harness.Load("""
