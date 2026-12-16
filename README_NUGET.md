@@ -9,3 +9,4 @@ with [Autofac](https://autofac.org/) beyond syntax choices.
 - **Plugin Architecture:** Load AOT-compiled plugin assemblies at runtime and chain their containers together without reflection.
 - **Containerless Worlds:** With **FactoryGenerator.Containerless**, resolve a closed-world application once, as straight-line construction code with no container at all.
 - **Build-time Feature Switches:** Fix ```[Boolean]``` keys at build time with ```[assembly: FeatureSwitch("Key")]```, so trimming and AOT compilation drop the implementations they disable.
+- **Plugin Architecture:** Chain generated containers without reflection. Native AOT apps can select plugins linked at publish time.
