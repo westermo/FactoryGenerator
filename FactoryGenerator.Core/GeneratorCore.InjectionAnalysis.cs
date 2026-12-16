@@ -6,14 +6,14 @@ using System.Threading;
 
 namespace FactoryGenerator
 {
-    public partial class FactoryGenerator
+    internal static partial class GeneratorCore
     {
         /// <summary>
         /// The analysis step shared by both code generators: injections ordered by assembly priority and
         /// distance, indexed by the interfaces they satisfy. Everything here is a pure function of the
         /// <see cref="InjectionScanResult"/>, so equality is defined by it alone.
         /// </summary>
-        private sealed class InjectionAnalysis : IEquatable<InjectionAnalysis>
+        internal sealed class InjectionAnalysis : IEquatable<InjectionAnalysis>
         {
             private readonly InjectionScanResult m_source;
 
@@ -44,6 +44,7 @@ namespace FactoryGenerator
                     }
                 }
 
+                FeatureSwitches = new HashSet<string>(source.FeatureSwitches, StringComparer.Ordinal);
                 AvailableInterfaceFullNames = new HashSet<string>(InterfaceInjectors.Keys);
                 foreach (var map in GeneratedMaps)
                     AvailableInterfaceFullNames.Add(map.ServiceTypeFullName);
@@ -69,6 +70,9 @@ namespace FactoryGenerator
 
             /// <summary>Every service type the container can resolve: <see cref="InterfaceInjectors"/>'s keys plus every generated map.</summary>
             public HashSet<string> AvailableInterfaceFullNames { get; }
+
+            /// <summary>The <c>[Boolean]</c> keys whose value is a build-time feature switch rather than a runtime input.</summary>
+            public HashSet<string> FeatureSwitches { get; }
 
             /// <summary>Requested <c>IMap&lt;TKey, TResult&gt;</c> services, sorted by service type name.</summary>
             public ImmutableArray<MapData> Maps => m_source.Maps;

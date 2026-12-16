@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using static FactoryGenerator.GeneratorCore;
 
 namespace FactoryGenerator
 {
@@ -49,22 +50,12 @@ namespace FactoryGenerator
                 .Select(static (compilation, token) => ScanCompilation(compilation, token))
                 .WithTrackingName(ScanStepName);
 
-            // Ordering and interface indexing are shared by both outputs below, so derive them once.
             var analysis = scan
                 .Select(static (result, token) => new InjectionAnalysis(result, token))
                 .WithTrackingName(AnalysisStepName);
 
             var logOptions = context.AnalyzerConfigOptionsProvider.Select(static (provider, _) => GetLoggingOptions(provider));
             context.RegisterSourceOutput(analysis.Combine(logOptions), static (spc, data) => GenerateContainer(spc, data.Left, data.Right));
-
-            var staticExtensionsEnabled = context.ParseOptionsProvider.Select(IsAtLeastCSharp14)
-                .Combine(context.AnalyzerConfigOptionsProvider.Select(GetEmitStaticExtensions))
-                .Select(static (pair, _) => pair.Left && pair.Right);
-            context.RegisterSourceOutput(analysis.Combine(staticExtensionsEnabled), static (spc, data) =>
-            {
-                if (data.Right)
-                    ReportingDiagnostics(spc, () => GenerateStaticExtensions(data.Left, spc));
-            });
         }
 
         private static string GetToolVersion()

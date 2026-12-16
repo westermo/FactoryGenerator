@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>netstandard2.0</TargetFramework>
+        <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+        <LangVersion>11</LangVersion>
+        <Nullable>enable</Nullable>
+        <IncludeBuildOutput>false</IncludeBuildOutput>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <!-- See FactoryGenerator.csproj: keeps the generator from flowing to downstream consumers. -->
+        <DevelopmentDependency>true</DevelopmentDependency>
+        <Description>FactoryGenerator.Containerless resolves a closed-world application graph once, at compile time, into straight-line construction code without a container.</Description>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Compiled against the oldest supported Roslyn for the same reason as FactoryGenerator. -->
+        <PackageReference Include="Microsoft.CodeAnalysis.Common" VersionOverride="4.8.0" PrivateAssets="all"/>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="4.8.0" PrivateAssets="all"/>
+    </ItemGroup>
+    <ItemGroup>
+        <Compile Include="..\FactoryGenerator.Core\**\*.cs" LinkBase="Core"/>
+    </ItemGroup>
+    <ItemGroup>
+        <AdditionalFiles Include="AnalyzerReleases.Shipped.md"/>
+        <AdditionalFiles Include="AnalyzerReleases.Unshipped.md"/>
+    </ItemGroup>
+    <ItemGroup>
+        <None Include="$(OutputPath)\$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false"/>
+    </ItemGroup>
+</Project>

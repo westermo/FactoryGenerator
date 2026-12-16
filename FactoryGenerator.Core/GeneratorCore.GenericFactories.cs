@@ -13,14 +13,14 @@ namespace FactoryGenerator
     /// into closed registrations for every closed type that injected code actually depends on.
     /// Runs inside the scan step, the only stage with symbol access, so the scan result stays symbol-free.
     /// </summary>
-    public partial class FactoryGenerator
+    internal static partial class GeneratorCore
     {
         /// <summary>
         /// A symbol found by <see cref="FindMethods"/>. <see cref="Data"/> is null for open generic factory
         /// templates, which only become injections once specialized by <see cref="ExpandGenericFactories"/>.
         /// <see cref="Services"/> are the service types the injection is registered as.
         /// </summary>
-        private readonly struct DiscoveredInjection
+        internal readonly struct DiscoveredInjection
         {
             public DiscoveredInjection(ISymbol symbol, InjectionData? data, ImmutableArray<INamedTypeSymbol> services)
             {
@@ -38,7 +38,7 @@ namespace FactoryGenerator
         /// Returns every concrete injection (templates removed) followed by the closed specializations of the
         /// open generic factory templates that injected code depends on.
         /// </summary>
-        private static List<DiscoveredInjection> ExpandGenericFactories(
+        internal static List<DiscoveredInjection> ExpandGenericFactories(
             List<DiscoveredInjection> discovered,
             Compilation compilation,
             CancellationToken token)
@@ -102,14 +102,14 @@ namespace FactoryGenerator
         /// Mirrors the parameters <see cref="Injection.Create"/>
         /// extracts: constructor parameters for types, method parameters for factory methods, nothing for properties.
         /// </summary>
-        private static IEnumerable<IParameterSymbol> GetInjectedParameters(ISymbol symbol) => symbol switch
+        internal static IEnumerable<IParameterSymbol> GetInjectedParameters(ISymbol symbol) => symbol switch
         {
             INamedTypeSymbol type => type.Constructors.SelectMany(constructor => constructor.Parameters),
             IMethodSymbol method => method.Parameters,
             _ => Enumerable.Empty<IParameterSymbol>()
         };
 
-        private static void AddDependencyTypes(
+        internal static void AddDependencyTypes(
             ISymbol symbol,
             Queue<ITypeSymbol> pendingTypes,
             HashSet<ITypeSymbol> visitedTypes)
@@ -132,7 +132,7 @@ namespace FactoryGenerator
             }
         }
 
-        private static bool ContainsTypeParameter(ITypeSymbol type)
+        internal static bool ContainsTypeParameter(ITypeSymbol type)
         {
             return type switch
             {
@@ -143,7 +143,7 @@ namespace FactoryGenerator
             };
         }
 
-        private static bool TryCloseGenericFactory(
+        internal static bool TryCloseGenericFactory(
             IMethodSymbol template,
             ITypeSymbol serviceType,
             Compilation compilation,
@@ -168,7 +168,7 @@ namespace FactoryGenerator
             return true;
         }
 
-        private static bool TryUnifyGenericType(
+        internal static bool TryUnifyGenericType(
             ITypeSymbol pattern,
             ITypeSymbol actual,
             IMethodSymbol template,
@@ -209,7 +209,7 @@ namespace FactoryGenerator
             return SymbolEqualityComparer.Default.Equals(pattern, actual);
         }
 
-        private static bool SatisfiesGenericConstraints(
+        internal static bool SatisfiesGenericConstraints(
             IMethodSymbol template,
             ITypeSymbol[] arguments,
             Compilation compilation)
@@ -245,7 +245,7 @@ namespace FactoryGenerator
             return true;
         }
 
-        private static ITypeSymbol SubstituteMethodTypeParameters(
+        internal static ITypeSymbol SubstituteMethodTypeParameters(
             ITypeSymbol type,
             IMethodSymbol template,
             ITypeSymbol[] arguments,
@@ -272,7 +272,7 @@ namespace FactoryGenerator
             return type;
         }
 
-        private static string GetLambdaMethodName(LambdaData lambda)
+        internal static string GetLambdaMethodName(LambdaData lambda)
         {
             return lambda.GenericTypeArguments.Length == 0
                 ? lambda.MemberName

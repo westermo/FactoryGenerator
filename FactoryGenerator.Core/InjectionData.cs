@@ -4,9 +4,9 @@ using System.Linq;
 
 namespace FactoryGenerator
 {
-    public enum CollectionKind { None, Enumerable, Array, List, ImmutableArray, ReadOnlySpan }
+    internal enum CollectionKind { None, Enumerable, Array, List, ImmutableArray, ReadOnlySpan }
 
-    public sealed class InjectionData : IEquatable<InjectionData>
+    internal sealed class InjectionData : IEquatable<InjectionData>
     {
         public string TypeFullName { get; }
         public string TypeMemberName { get; }
@@ -18,6 +18,8 @@ namespace FactoryGenerator
         public bool Scoped { get; }
         public bool Disposable { get; }
         public bool AsyncDisposable { get; }
+        /// <summary>True when the implementation (and any lambda source type) is accessible from other assemblies.</summary>
+        public bool IsPublic { get; }
         /// <summary>The <c>[Boolean]</c> key gating this injection, or null when it is unconditional.</summary>
         public string? BooleanKey { get; }
         public ImmutableArray<ConstructorData> Constructors { get; }
@@ -30,7 +32,7 @@ namespace FactoryGenerator
         public InjectionData(
             string typeFullName, string typeMemberName, string assemblyName, int assemblyPriority,
             ImmutableArray<string> interfaceFullNames, ImmutableArray<string> interfaceMemberNames,
-            bool singleton, bool scoped, bool disposable, bool asyncDisposable,
+            bool singleton, bool scoped, bool disposable, bool asyncDisposable, bool isPublic,
             string? booleanKey,
             ImmutableArray<ConstructorData> constructors, LambdaData? lambda)
         {
@@ -44,6 +46,7 @@ namespace FactoryGenerator
             Scoped = scoped;
             Disposable = disposable;
             AsyncDisposable = asyncDisposable;
+            IsPublic = isPublic;
             BooleanKey = booleanKey;
             Constructors = constructors;
             Lambda = lambda;
@@ -63,6 +66,7 @@ namespace FactoryGenerator
                 && Scoped == other.Scoped
                 && Disposable == other.Disposable
                 && AsyncDisposable == other.AsyncDisposable
+                && IsPublic == other.IsPublic
                 && BooleanKey == other.BooleanKey
                 && Constructors.SequenceEqual(other.Constructors)
                 && Equals(Lambda, other.Lambda);
@@ -72,7 +76,7 @@ namespace FactoryGenerator
         public override int GetHashCode() => TypeFullName.GetHashCode();
     }
 
-    public sealed class ConstructorData : IEquatable<ConstructorData>
+    internal sealed class ConstructorData : IEquatable<ConstructorData>
     {
         public ImmutableArray<ParameterData> Parameters { get; }
 
@@ -92,7 +96,7 @@ namespace FactoryGenerator
         public override int GetHashCode() => Parameters.Length;
     }
 
-    public sealed class ParameterData : IEquatable<ParameterData>
+    internal sealed class ParameterData : IEquatable<ParameterData>
     {
         public string TypeFullName { get; }
         public string TypeMemberName { get; }
@@ -145,7 +149,7 @@ namespace FactoryGenerator
         public override int GetHashCode() => TypeFullName.GetHashCode();
     }
 
-    public sealed class LambdaData : IEquatable<LambdaData>
+    internal sealed class LambdaData : IEquatable<LambdaData>
     {
         public bool IsMethod { get; }
         public string ContainingTypeFullName { get; }
@@ -187,7 +191,7 @@ namespace FactoryGenerator
     /// A requested <c>IMap&lt;TKey, TResult&gt;</c> and the closed generic services it maps to.
     /// An ambiguous map is not generated; it only produces a diagnostic if a selected constructor needs it.
     /// </summary>
-    public sealed class MapData : IEquatable<MapData>
+    internal sealed class MapData : IEquatable<MapData>
     {
         public string ServiceTypeFullName { get; }
         public string MemberName { get; }
@@ -227,7 +231,7 @@ namespace FactoryGenerator
     }
 
     /// <summary>One key of a <see cref="MapData"/>: the key type and the closed service registered for it.</summary>
-    public sealed class MapEntry : IEquatable<MapEntry>
+    internal sealed class MapEntry : IEquatable<MapEntry>
     {
         public string KeyTypeFullName { get; }
         public string KeyMemberName { get; }

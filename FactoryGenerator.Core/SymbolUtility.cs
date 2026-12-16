@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 
 namespace FactoryGenerator
 {
-    public static class SymbolUtility
+    internal static class SymbolUtility
     {
         public static IEnumerable<INamedTypeSymbol> GetAllTypes(INamespaceSymbol root)
         {
@@ -92,57 +92,6 @@ namespace FactoryGenerator
             }
 
             return sb.ToString();
-        }
-
-        /// <summary>
-        /// Generates a lazily-initialized, double-checked-lock singleton/scoped factory member.
-        /// </summary>
-        /// <param name="forwardToOwner">
-        /// True only for genuine <c>[Singleton]</c> injections (never <c>[Scoped]</c>). When set, the
-        /// member first checks <c>m_singletonOwner</c> — which is <c>this</c> for a root container and
-        /// the original root for a <c>LifetimeScope</c> — and forwards to it if it isn't <c>this</c>.
-        /// This makes a single generated member declaration (shared by <c>DependencyInjectionContainer</c>
-        /// and its <c>LifetimeScope</c> subclass) resolve to one shared singleton instance across every scope.
-        /// </param>
-        public static string SingletonFactory(string typeName, string name, string lazyName, string creation, bool disposable, bool forwardToOwner)
-        {
-            var ownerForward = forwardToOwner
-                ? $@"
-        if (m_singletonOwner != this)
-            return m_singletonOwner.{name};
-"
-                : string.Empty;
-            var track = disposable ? "\n            TrackResolvedInstance(value);" : string.Empty;
-
-            return $@"
-    internal {typeName} {name}
-    {{{ownerForward}
-        var cached = {lazyName};
-        if (cached != null)
-            return cached;
-
-        lock (m_lock)
-        {{
-            cached = {lazyName};
-            if (cached != null)
-                return cached;
-            var value = {creation};{track}
-            {lazyName} = value;
-            return value;
-        }}
-    }}
-    internal volatile {typeName}? {lazyName};";
-        }
-
-        internal static string DisposableFactory(string typeName, string name, string creationCall)
-        {
-            return $@"
-    internal {typeName} {name}
-    {{
-        var value = {creationCall};
-        TrackResolvedInstance(value);
-        return value;
-    }}";
         }
     }
 }

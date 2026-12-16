@@ -3,9 +3,9 @@ using Microsoft.CodeAnalysis;
 
 namespace FactoryGenerator
 {
-    public partial class FactoryGenerator
+    internal static partial class GeneratorCore
     {
-        private const string DiagnosticCategory = "FactoryGenerator";
+        internal const string DiagnosticCategory = "FactoryGenerator";
 
         internal static readonly DiagnosticDescriptor MissingLambdaSource = new(
             id: "FG001",

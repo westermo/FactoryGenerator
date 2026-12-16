@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis;
 
 namespace FactoryGenerator
 {
-    public static class Injection
+    internal static class Injection
     {
         /// <param name="services">The service types the injection is registered as; empty when no injection is created.</param>
         internal static InjectionData? Create(ISymbol symbol, ImmutableArray<AttributeData> attributes, CancellationToken token, out ImmutableArray<INamedTypeSymbol> services)
@@ -151,6 +151,7 @@ namespace FactoryGenerator
                 scoped: scoped,
                 disposable: isDisposable,
                 asyncDisposable: isAsyncDisposable,
+                isPublic: IsEffectivelyPublic(namedTypeSymbol) && (lambdaData is null || IsEffectivelyPublic(symbol.ContainingType)),
                 booleanKey: booleanKey,
                 constructors: constructors,
                 lambda: lambdaData);
@@ -202,6 +203,17 @@ namespace FactoryGenerator
         /// </summary>
         private static bool IsAsyncDisposableInterface(INamedTypeSymbol i) =>
             i.Name == "IAsyncDisposable" && i.ContainingNamespace?.ToDisplayString() == "System";
+
+        private static bool IsEffectivelyPublic(INamedTypeSymbol? type)
+        {
+            for (; type is not null; type = type.ContainingType)
+            {
+                if (type.DeclaredAccessibility != Accessibility.Public)
+                    return false;
+            }
+
+            return true;
+        }
 
         private static int GetAssemblyPriority(IAssemblySymbol? assemblySymbol)
         {

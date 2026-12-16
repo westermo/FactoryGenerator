@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using static FactoryGenerator.GeneratorCore;
 
 namespace FactoryGenerator
 {
@@ -13,7 +14,7 @@ namespace FactoryGenerator
     ///
     /// <c>LifetimeScope</c> is a thin subclass of <c>DependencyInjectionContainer</c>: every declaration
     /// emitted here is written once and inherited by both. The only place root-vs-scope behavior differs
-    /// is singleton storage, which <see cref="SymbolUtility.SingletonFactory"/> resolves per instance via
+    /// is singleton storage, which <see cref="SingletonFactory"/> resolves per instance via
     /// <c>m_singletonOwner</c>.
     /// </summary>
     public partial class FactoryGenerator
@@ -125,7 +126,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
     public IContainer? Base {{ get; }}
     public IContainer? Inheritor {{ get; set; }}
     internal readonly object m_lock = new();
-    internal readonly {ClassName} m_singletonOwner;
+    private readonly {ClassName} m_singletonOwner;
     private Dictionary<Type,Func<object>> m_lookup;
     private Dictionary<Type,Func<object>> m_localCollectionLookup;
     private Dictionary<string,bool> m_booleans;
@@ -300,7 +301,9 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                                 "baseContainer"
                                                             });
             var booleanIdentifiers = BuildBooleanParameterIdentifiers(booleanKeys, booleanReservedNames);
-            var booleanParameters = booleanKeys.Select(key => (Key: key, Identifier: booleanIdentifiers[key])).ToList();
+            // Feature switches are read from AppContext rather than passed in, so they are not constructor parameters.
+            var booleanParameters = booleanKeys.Where(key => !analysis.FeatureSwitches.Contains(key)).Select(key => (Key: key, Identifier: booleanIdentifiers[key])).ToList();
+            var featureSwitches = booleanKeys.Where(analysis.FeatureSwitches.Contains).Select(key => (Key: key, Identifier: booleanIdentifiers[key])).ToList();
 
             foreach (var pair in interfaceInjectors)
             {
@@ -343,7 +346,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
             var constructorPairs = externalParameters.Select(parameter => (TypeName: parameter.TypeFullName, Expression: parameter.Name)).ToList();
 
             context.AddSource($"FactoryGenerator.{ClassName}/Constructor.g.cs",
-                              Constructor(usingStatements, arguments, externalParameters, booleanParameters,
+                              Constructor(usingStatements, arguments, externalParameters, booleanParameters, featureSwitches,
                                           interfacePairs, localizedPairs.Concat(enumerablePairs).Concat(constructorPairs).ToList(), localCollectionPairs));
             context.AddSource($"FactoryGenerator.{ClassName}/Declarations.g.cs", PartialClass(usingStatements, declarations.Values));
             context.AddSource($"FactoryGenerator.{ClassName}/Maps.g.cs", RenderContainerMaps(usingStatements, analysis, booleanIdentifiers));
@@ -429,6 +432,7 @@ public partial class {ClassName}
                                           List<(string Type, string Name)> arguments,
                                           List<ParameterData> externalParameters,
                                           IReadOnlyList<(string Key, string Identifier)> booleans,
+                                          IReadOnlyList<(string Key, string Identifier)> featureSwitches,
                                           List<(string TypeName, string Expression)> memberPairs,
                                           List<(string TypeName, string Expression)> factoryPairs,
                                           List<(string TypeName, string Expression)> localCollectionPairs)
@@ -437,7 +441,9 @@ public partial class {ClassName}
             var fields = string.Join("\n\t", arguments.Select(argument => $"internal {argument.Type} {argument.Name};"));
             var assignments = string.Join("\n\t\t", arguments.Select(argument => $"this.{argument.Name} = {argument.Name};"));
             var assignmentsFromBase = string.Join("\n\t\t", externalParameters.Select(parameter => $"this.{parameter.Name} = Base.Resolve<{parameter.TypeFullName}>();"));
-            var booleanDictionaryEntries = string.Join("\n", booleans.Select(boolean => $"\t\t{{ \"{boolean.Key}\", {boolean.Identifier} }},"));
+            var booleanDictionaryEntries = string.Join("\n", booleans.Concat(featureSwitches).Select(boolean => $"\t\t{{ \"{boolean.Key}\", {boolean.Identifier} }},"));
+            var featureSwitchesFromAppContext = string.Concat(featureSwitches.Select(featureSwitch => $"\n\t\tm_booleans[\"{featureSwitch.Key}\"] = {featureSwitch.Identifier};"));
+            var featureSwitchProperties = string.Concat(featureSwitches.Select(featureSwitch => "\n" + RenderFeatureSwitch(featureSwitch.Key, featureSwitch.Identifier, "internal", "    ") + "\n"));
             var booleanFieldsFromBase = string.Join("\n", booleans.Select(boolean => $"\t this.{boolean.Identifier} = Base.GetBoolean(\"{boolean.Key}\");"));
 
             var scopeArgumentValues = new List<string> {"m_singletonOwner", "baseContainer"};
@@ -455,12 +461,12 @@ public partial class {ClassName}
         m_singletonOwner = this;
         {assignments}
 
-        m_booleans = new({booleans.Count}) {{
+        m_booleans = new({booleans.Count + featureSwitches.Count}) {{
 {booleanDictionaryEntries}
         }};
         InitializeLookup();
     }}
-
+{featureSwitchProperties}
     /// <summary>
     /// Cross-assembly composition constructor: chains this assembly's own container on top of
     /// another (possibly different assembly's) <see cref=""IContainer""/> via <see cref=""Base""/>,
@@ -480,7 +486,7 @@ public partial class {ClassName}
         foreach(var (key, value) in Base.GetBooleans())
         {{
             m_booleans[key] = value;
-        }}
+        }}{featureSwitchesFromAppContext}
         InitializeLookup();
     }}
 
@@ -500,7 +506,7 @@ public partial class {ClassName}
         }}
         {assignments}
 
-        m_booleans = new({booleans.Count}) {{
+        m_booleans = new({booleans.Count + featureSwitches.Count}) {{
 {booleanDictionaryEntries}
         }};
         InitializeLookup();
@@ -599,6 +605,57 @@ public partial class {ClassName}
                                        ? $"\t\t\t{{ typeof({typeName}), () => {expression} }},"
                                        : $"\t\t\t{{ typeof({typeName}),{expression} }},");
             return builder.ToString();
+        }
+
+        /// <summary>
+        /// Generates a lazily-initialized, double-checked-lock singleton/scoped factory member.
+        /// </summary>
+        /// <param name="forwardToOwner">
+        /// True only for genuine <c>[Singleton]</c> injections (never <c>[Scoped]</c>). When set, the
+        /// member first checks <c>m_singletonOwner</c> — which is <c>this</c> for a root container and
+        /// the original root for a <c>LifetimeScope</c> — and forwards to it if it isn't <c>this</c>.
+        /// This makes a single generated member declaration (shared by <c>DependencyInjectionContainer</c>
+        /// and its <c>LifetimeScope</c> subclass) resolve to one shared singleton instance across every scope.
+        /// </param>
+        private static string SingletonFactory(string typeName, string name, string lazyName, string creation, bool disposable, bool forwardToOwner)
+        {
+            var ownerForward = forwardToOwner
+                ? $@"
+        if (m_singletonOwner != this)
+            return m_singletonOwner.{name};
+"
+                : string.Empty;
+            var track = disposable ? "\n            TrackResolvedInstance(value);" : string.Empty;
+
+            return $@"
+    internal {typeName} {name}
+    {{{ownerForward}
+        var cached = {lazyName};
+        if (cached != null)
+            return cached;
+
+        lock (m_lock)
+        {{
+            cached = {lazyName};
+            if (cached != null)
+                return cached;
+            var value = {creation};{track}
+            {lazyName} = value;
+            return value;
+        }}
+    }}
+    internal volatile {typeName}? {lazyName};";
+        }
+
+        private static string DisposableFactory(string typeName, string name, string creationCall)
+        {
+            return $@"
+    internal {typeName} {name}
+    {{
+        var value = {creationCall};
+        TrackResolvedInstance(value);
+        return value;
+    }}";
         }
     }
 }

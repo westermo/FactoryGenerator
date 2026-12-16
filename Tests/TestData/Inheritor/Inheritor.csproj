@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <ItemGroup>
         <ProjectReference Include="..\..\..\FactoryGenerator\FactoryGenerator.csproj"
@@ -6,7 +6,6 @@
         <ProjectReference Include="..\Inherited\Inherited.csproj" />
         <CompilerVisibleProperty Include="FactoryGenerator_LogLevel" />
         <CompilerVisibleProperty Include="FactoryGenerator_FileName" />
-        <CompilerVisibleProperty Include="FactoryGenerator_EmitStaticExtensions" />
     </ItemGroup>
 
     <PropertyGroup>

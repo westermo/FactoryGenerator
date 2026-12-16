@@ -82,6 +82,7 @@ jobs:
         run: |
           for project in \
             FactoryGenerator/FactoryGenerator.csproj \
+            FactoryGenerator.Containerless/FactoryGenerator.Containerless.csproj \
             FactoryGenerator.Attributes/FactoryGenerator.Attributes.csproj \
             FactoryGenerator.Extensions.AspNetCore/FactoryGenerator.Extensions.AspNetCore.csproj; do
             dotnet pack "$project" --configuration Release -o "${{ env.NuGetDirectory }}" \
