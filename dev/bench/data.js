@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797358117710,
+  "lastUpdate": 1797411116818,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2118,6 +2118,132 @@ window.BENCHMARK_DATA = {
             "value": 121.098557416598,
             "unit": "ns",
             "range": "± 1.3489805768577794"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e1acd73c1f16b2d35f839ba3c577bdafc923dbb8",
+          "message": "Add Native AOT plugin sample (#37)\n\n* Add Native AOT plugin sample\n\nAdds a sample host published with Native AOT, a plugin linked at publish time and chained via ContainerRegistry, and a plugin published as a separate Native AOT shared library loaded from a folder. Documents why managed plugin DLLs cannot be loaded by Native AOT hosts and smoke tests the sample in CI.",
+          "timestamp": "2026-12-16T09:40:29+01:00",
+          "tree_id": "876d46a16e77fd841f84856dae88a8aa2c38a38c",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/e1acd73c1f16b2d35f839ba3c577bdafc923dbb8"
+        },
+        "date": 1797411116116,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 56.568624794483185,
+            "unit": "ns",
+            "range": "± 0.8647549871825534"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 4.574964288001259,
+            "unit": "ns",
+            "range": "± 0.08643213541141534"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 5.947120984750135,
+            "unit": "ns",
+            "range": "± 0.11809929045332893"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 7.395229205489159,
+            "unit": "ns",
+            "range": "± 0.32530073810892157"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 7.6371021697918575,
+            "unit": "ns",
+            "range": "± 0.14829604137597233"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 3446.330217997233,
+            "unit": "ns",
+            "range": "± 44.235281457939294"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 3702.481683943007,
+            "unit": "ns",
+            "range": "± 74.60561841805317"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 4079.8703277587892,
+            "unit": "ns",
+            "range": "± 62.09642500038597"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 12.574295809864998,
+            "unit": "ns",
+            "range": "± 0.14675695678194745"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 10.32345588405927,
+            "unit": "ns",
+            "range": "± 0.06734597575207958"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingleton",
+            "value": 6.124482386878559,
+            "unit": "ns",
+            "range": "± 0.07794407041506016"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveSingletonNullContainer",
+            "value": 9.058923195799192,
+            "unit": "ns",
+            "range": "± 0.11412110505141104"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveTransient",
+            "value": 8.641773203015328,
+            "unit": "ns",
+            "range": "± 0.12881828718660557"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChain",
+            "value": 59.71868668851398,
+            "unit": "ns",
+            "range": "± 1.5642011813225547"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveChainNullContainer",
+            "value": 63.535048118659425,
+            "unit": "ns",
+            "range": "± 0.8887440978462389"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollection",
+            "value": 52.419496785039485,
+            "unit": "ns",
+            "range": "± 1.2429762866822616"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ExtensionResolveWithCollectionNullContainer",
+            "value": 54.6186433210969,
+            "unit": "ns",
+            "range": "± 1.6197714089459179"
           }
         ]
       }
