@@ -12,7 +12,7 @@ with [Autofac](https://autofac.org/) beyond syntax choices.
 - **Attribute-based Generation:** Simply decorate your code with attributes like ```[Inject]```,```[Singleton]```,```[Self]``` and more and your IoC container will be woven together.
 - **Test-Overridability:** Need to swap out one injection for another to test something? Simply ```[Inject]``` a replacement inside your test project for a new container.
 - **Static Extensions (C# 14+):** On .NET 10 and later, every registered interface gains a static ```Resolve``` method that inlines the full construction chain — no dictionary, no virtual dispatch.
-- **Plugin Architecture:** Load AOT-compiled plugin assemblies at runtime and chain their containers together without reflection.
+- **Plugin Architecture:** Chain generated containers without reflection. Native AOT apps can select plugins linked at publish time.
 
 ## Documentation
 
@@ -360,9 +360,11 @@ This integration allows you to inject standard framework services (like `IConfig
 If a request-scoped FactoryGenerator service only implements `IAsyncDisposable`, the middleware disposes it asynchronously at the end of the request.
 
 ### Plugin / AOT Container Loading
-FactoryGenerator supports a plugin architecture where multiple assemblies each generate their own container, and these containers are chained together at runtime. This works seamlessly with AOT-compiled assemblies since no reflection is involved — discovery is entirely push-based via ```[ModuleInitializer]```.
+FactoryGenerator supports a plugin architecture where multiple assemblies each generate their own container, and these containers are chained together at runtime.
 
-Every assembly that uses the FactoryGenerator source generator automatically gets a ```ContainerEntryPoint``` class with a ```[ModuleInitializer]```. When the assembly is loaded (via ```Assembly.LoadFrom```, or simply by being referenced), its module initializer fires and registers a container factory in the global ```ContainerRegistry```. The chaining model looks like this:
+For Native AOT, see the [plugin samples](Samples/Plugins/README.md). It shows plugins linked into the native executable at publish time, as well as a plugin published as a separate Native AOT shared library and loaded from a folder. For comparison, it also includes a JIT host that loads managed plugin DLLs from a folder. Native AOT does not support loading additional managed assemblies with `Assembly.LoadFrom`; the dynamic loading example below is for JIT-based applications only.
+
+Every assembly that uses the FactoryGenerator source generator automatically gets a ```ContainerEntryPoint``` class with a ```[ModuleInitializer]``` that registers a container factory in the global ```ContainerRegistry```. The chaining model looks like this:
 
 ```
 BaseContainer → Plugin1Container(base) → Plugin2Container(plugin1) → ... → FinalContainer
@@ -399,6 +401,7 @@ The source generator handles the rest. A ```ContainerEntryPoint``` with a ```[Mo
 In the host application, loading plugins and building the chain looks like this:
 ```csharp
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using FactoryGenerator;
 
 namespace Host;
@@ -409,9 +412,12 @@ public class Program
     //Create the base container from the host assembly.
     var baseContainer = new Host.Generated.DependencyInjectionContainer();
 
-    //Load plugin assemblies — their ModuleInitializers register factories automatically.
-    Assembly.LoadFrom("plugins/PluginA.dll");
-    Assembly.LoadFrom("plugins/PluginB.dll");
+    //Load and initialize each plugin so its generated factory is registered.
+    foreach (var path in new[] { "plugins/PluginA.dll", "plugins/PluginB.dll" })
+    {
+      var assembly = Assembly.LoadFrom(path);
+      RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+    }
 
     //Build the chained container (ordered by registration priority, then load order).
     var container = ContainerRegistry.BuildChain(baseContainer);
@@ -444,4 +450,4 @@ ContainerRegistry.Register("MyPlugin", ContainerEntryPoint.Create, priority: 10)
 This `ContainerRegistry` priority is separate from `[assembly: InjectionPriority(...)]`: it only determines **where a plugin container is inserted in the runtime chain**, not which competing implementation inside a generated container wins for a service.
 
 **Note**
-This system is fully AOT-compatible. No reflection is used for container discovery — ```[ModuleInitializer]``` methods run automatically when an assembly is loaded. Each generated ```ContainerEntryPoint.Create``` directly instantiates the concrete generated container without ```Activator.CreateInstance``` or type scanning.
+Container registration and chaining do not require reflection. Each generated ```ContainerEntryPoint.Create``` directly instantiates the concrete generated container without ```Activator.CreateInstance``` or type scanning.
