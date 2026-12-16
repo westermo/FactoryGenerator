@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797411116818,
+  "lastUpdate": 1797411118670,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -3260,6 +3260,102 @@ window.BENCHMARK_DATA = {
             "value": 868668.5094401041,
             "unit": "ns",
             "range": "± 5373.875404448989"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e1acd73c1f16b2d35f839ba3c577bdafc923dbb8",
+          "message": "Add Native AOT plugin sample (#37)\n\n* Add Native AOT plugin sample\n\nAdds a sample host published with Native AOT, a plugin linked at publish time and chained via ContainerRegistry, and a plugin published as a separate Native AOT shared library loaded from a folder. Documents why managed plugin DLLs cannot be loaded by Native AOT hosts and smoke tests the sample in CI.",
+          "timestamp": "2026-12-16T09:40:29+01:00",
+          "tree_id": "876d46a16e77fd841f84856dae88a8aa2c38a38c",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/e1acd73c1f16b2d35f839ba3c577bdafc923dbb8"
+        },
+        "date": 1797411118657,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 4497161.0319602275,
+            "unit": "ns",
+            "range": "± 97118.79341779985"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph_StaticExtensionsEnabled",
+            "value": 8144093.873842592,
+            "unit": "ns",
+            "range": "± 245035.15241698976"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 1532404.1700721155,
+            "unit": "ns",
+            "range": "± 71868.14439467933"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsDisabled",
+            "value": 245926.50397135416,
+            "unit": "ns",
+            "range": "± 3506.066539170111"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph_StaticExtensionsEnabled",
+            "value": 464958.5142578125,
+            "unit": "ns",
+            "range": "± 118935.24603164844"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 2089719.205357143,
+            "unit": "ns",
+            "range": "± 32076.842325054673"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 919417.4795496324,
+            "unit": "ns",
+            "range": "± 18232.458458074758"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 13503.613222249349,
+            "unit": "ns",
+            "range": "± 221.782218782018"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 155238.78816731772,
+            "unit": "ns",
+            "range": "± 1841.3706024067435"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 309381.16629464284,
+            "unit": "ns",
+            "range": "± 7333.0839139361"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 306812.85400390625,
+            "unit": "ns",
+            "range": "± 5688.547437828696"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 192628.3942153033,
+            "unit": "ns",
+            "range": "± 3886.4301480114163"
           }
         ]
       }
