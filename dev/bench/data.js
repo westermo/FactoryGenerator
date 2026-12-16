@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797411118670,
+  "lastUpdate": 1797412747953,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2244,6 +2244,90 @@ window.BENCHMARK_DATA = {
             "value": 54.6186433210969,
             "unit": "ns",
             "range": "± 1.6197714089459179"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3a4b72c8303f9708554f5f5e95f947e28f5ed1d5",
+          "message": "Containerless DI generator; remove static extensions; build-time feature switches (#38)\n\n* Remove static extensions from FactoryGenerator\n\nThe C# 14 static-extension resolve API is superseded by the upcoming\nFactoryGenerator.Containerless generator. This is a breaking change: the\nT.Resolve(container?, ...) extensions, StaticResolveState and the\nFactoryGenerator_EmitStaticExtensions MSBuild option are removed.\n\n* Drop static extensions from NuGet readme\n\n* Extract shared generator core\n\nDiscovery, injection analysis, constructor selection, naming, generic\nfactories/maps and diagnostics move to FactoryGenerator.Core as an\ninternal static GeneratorCore compiled into each generator as source.\n\n* Add FactoryGenerator.Containerless\n\n[assembly: EntryPoint<T>] generates T.Resolve(...): straight-line,\nclosed-world construction of the graph behind T. Singletons (and scoped,\na synonym once the world is resolved once) are shared, transients are\nper consumer, collections are fixed arrays that leave out their\ncomposite, runtime keys and external values become Resolve parameters,\nand only what the keys select is constructed. The returned root\nimplements T by forwarding to the resolved instance and disposes the\nworld in reverse construction order. Cycles, invalid entry points and\ncontainer-only dependencies are compile-time errors.\n\n* Let every containerless service be overridden\n\nResolve takes an optional generated Overrides options type with a\nnullable init property per service. A supplied service replaces the\nworld's implementation for every consumer, is never disposed by the\nroot, and whatever only it needed is no longer constructed.\n\n* Support Func<T> and Lazy<T> deferral in containerless worlds\n\nA Func<T> builds a new T per call for its caller to own; a Lazy<T>\nbuilds T on first use and the root disposes it. Everything reachable\nonly through deferred requests is built inside their factories, and a\nsingleton reachable only that way becomes one shared Lazy of its own.\n\n* Add build-time feature-switch keys\n\n[assembly: FeatureSwitch(\"Key\")] makes a [Boolean] key a\nFeatureSwitchDefinition-backed AppContext switch instead of a runtime\ninput, in both the dictionary container (no longer a constructor\nparameter) and containerless worlds (no longer a Resolve parameter).\nTrimmed and AOT-compiled apps can fix it at build time and drop the\nconstruction of everything it disables.\n\n* Document containerless worlds and feature switches; pack Containerless",
+          "timestamp": "2026-12-16T10:11:24+01:00",
+          "tree_id": "74d9dd28975414939924b6c003eb4f25e8d69f51",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/3a4b72c8303f9708554f5f5e95f947e28f5ed1d5"
+        },
+        "date": 1797412747476,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 79.53630035320917,
+            "unit": "ns",
+            "range": "± 0.17392184444945188"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 7.836492383480072,
+            "unit": "ns",
+            "range": "± 0.028123399303907008"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 9.877002525542464,
+            "unit": "ns",
+            "range": "± 0.034378033122564974"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 9.977815121412277,
+            "unit": "ns",
+            "range": "± 0.07064412855443958"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 14.614743149280548,
+            "unit": "ns",
+            "range": "± 0.12835232779195777"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 5045.071093241374,
+            "unit": "ns",
+            "range": "± 64.49069391717967"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 5151.399225675143,
+            "unit": "ns",
+            "range": "± 55.537259057486644"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 6141.438105163575,
+            "unit": "ns",
+            "range": "± 204.6463430982099"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 23.36970455944538,
+            "unit": "ns",
+            "range": "± 0.009395637955886847"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 17.48254110770566,
+            "unit": "ns",
+            "range": "± 0.025976594719166003"
           }
         ]
       }
