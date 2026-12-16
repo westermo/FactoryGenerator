@@ -1,6 +1,8 @@
-# Native AOT plugin sample
+# Plugin samples
 
-This .NET 10 console app shows two ways to add plugins to a Native AOT host that uses FactoryGenerator:
+These .NET 10 console apps show how to add plugins to a host that uses FactoryGenerator. Most of the sample covers a Native AOT host, [`NativeAotHost`](NativeAotHost/Program.cs). For comparison, a [regular JIT host](#comparison-managed-plugins-with-a-jit-host) that loads managed plugin DLLs is covered at the end.
+
+The Native AOT host supports two ways to add plugins:
 
 | Mode | Plugin | How it is delivered |
 |---|---|---|
@@ -16,7 +18,7 @@ A plugin that is loaded after publish must therefore be native code. Publishing 
 
 - Managed objects and types cannot cross the boundary. The plugin's `IGreeting`, and its copy of FactoryGenerator's `IContainer`, are different types from the host's even though they come from the same source. Containers cannot be chained across the boundary.
 - The plugin uses FactoryGenerator internally. Its generated container receives host data, here the audience from the host's `IGreetingContext`, as a constructor argument. The plugin exposes a C ABI ([`fg_plugin_greet`](NativeGreetingPlugin/Exports.cs)) with `[UnmanagedCallersOnly]`.
-- The host wraps each export in a small adapter ([`NativePlugin`](Host/NativePlugin.cs)) that calls it through a function pointer.
+- The host wraps each export in a small adapter ([`NativePlugin`](NativeAotHost/NativePlugin.cs)) that calls it through a function pointer.
 - Native AOT libraries cannot be unloaded, and each one includes its own copy of the runtime.
 
 ## Publish and run
@@ -25,8 +27,8 @@ Install the [.NET 10 SDK and the Native AOT prerequisites](https://learn.microso
 
 ```powershell
 $out = ".\artifacts\native-aot-plugins"
-dotnet publish .\Samples\NativeAotPlugins\Host\Host.csproj -c Release -r win-x64 -o $out
-dotnet publish .\Samples\NativeAotPlugins\NativeGreetingPlugin\NativeGreetingPlugin.csproj -c Release -r win-x64 -o "$out\plugins"
+dotnet publish .\Samples\Plugins\NativeAotHost\NativeAotHost.csproj -c Release -r win-x64 -o $out
+dotnet publish .\Samples\Plugins\NativeGreetingPlugin\NativeGreetingPlugin.csproj -c Release -r win-x64 -o "$out\plugins"
 
 & "$out\NativeAotPlugins.exe"
 & "$out\NativeAotPlugins.exe" --plugin
@@ -37,8 +39,8 @@ Or on Linux x64:
 
 ```sh
 out=artifacts/native-aot-plugins
-dotnet publish Samples/NativeAotPlugins/Host/Host.csproj -c Release -r linux-x64 -o "$out"
-dotnet publish Samples/NativeAotPlugins/NativeGreetingPlugin/NativeGreetingPlugin.csproj -c Release -r linux-x64 -o "$out/plugins"
+dotnet publish Samples/Plugins/NativeAotHost/NativeAotHost.csproj -c Release -r linux-x64 -o "$out"
+dotnet publish Samples/Plugins/NativeGreetingPlugin/NativeGreetingPlugin.csproj -c Release -r linux-x64 -o "$out/plugins"
 
 "$out/NativeAotPlugins"
 "$out/NativeAotPlugins" --plugin
@@ -63,8 +65,8 @@ Because host and plugin share one runtime, they also share the `Contracts` and `
 
 ```powershell
 $out = ".\artifacts\managed-plugins"
-dotnet publish .\Samples\NativeAotPlugins\ManagedHost\ManagedHost.csproj -c Release -o $out
-dotnet publish .\Samples\NativeAotPlugins\ManagedGreetingPlugin\ManagedGreetingPlugin.csproj -c Release -o "$out\plugins"
+dotnet publish .\Samples\Plugins\ManagedHost\ManagedHost.csproj -c Release -o $out
+dotnet publish .\Samples\Plugins\ManagedGreetingPlugin\ManagedGreetingPlugin.csproj -c Release -o "$out\plugins"
 
 dotnet "$out\ManagedPlugins.dll"                             # Hello from the host, FactoryGenerator!
 dotnet "$out\ManagedPlugins.dll" --plugin-dir "$out\plugins" # Hello from a managed plugin DLL, FactoryGenerator!
@@ -84,6 +86,6 @@ dotnet "$out\ManagedPlugins.dll" --plugin-dir "$out\plugins" # Hello from a mana
 - [`HostServices`](HostServices/HostGreeting.cs) generates the base container with a default `IGreeting` and a singleton `IGreetingContext`.
 - [`GreetingPlugin`](GreetingPlugin/PluginGreeting.cs) generates a separate container that overrides `IGreeting` and receives `IGreetingContext` from the base container, without referencing `HostServices`.
 - [`NativeGreetingPlugin`](NativeGreetingPlugin/Exports.cs) is a standalone Native AOT shared library with its own generated container.
-- [`Host`](Host/Program.cs) is the Native AOT composition root. It references `HostServices` and `GreetingPlugin` but not `NativeGreetingPlugin`.
+- [`NativeAotHost`](NativeAotHost/Program.cs) is the Native AOT composition root. It references `HostServices` and `GreetingPlugin` but not `NativeGreetingPlugin`.
 - [`ManagedGreetingPlugin`](ManagedGreetingPlugin/ManagedGreeting.cs) is a regular managed plugin DLL, loaded by `ManagedHost`.
 - [`ManagedHost`](ManagedHost/Program.cs) is the JIT composition root for comparison. It references only `HostServices`.

@@ -1,7 +1,7 @@
 using FactoryGenerator;
 using HostServices.Generated;
-using NativeAotPlugins.Contracts;
-using NativeAotPlugins.Host;
+using Plugins.Contracts;
+using Plugins.NativeAotHost;
 using PluginEntryPoint = GreetingPlugin.Generated.ContainerEntryPoint;
 
 using var baseContainer = new DependencyInjectionContainer();

@@ -1,10 +1,10 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-using NativeAotPlugins.Contracts;
+using Plugins.Contracts;
 using NativeGreetingPlugin.Generated;
 
-namespace NativeAotPlugins.NativeGreetingPlugin;
+namespace Plugins.NativeGreetingPlugin;
 
 public static unsafe class Exports
 {

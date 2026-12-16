@@ -1,4 +1,4 @@
-﻿name: Build and Test
+name: Build and Test
 on:
   push:
     branches:
@@ -37,8 +37,8 @@ jobs:
         run: dotnet test --no-build --no-restore --configuration Release --solution FactoryGenerator.sln
       - name: Smoke test Native AOT plugin sample
         run: |
-          dotnet publish Samples/NativeAotPlugins/Host/Host.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/native-aot-plugins"
-          dotnet publish Samples/NativeAotPlugins/NativeGreetingPlugin/NativeGreetingPlugin.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/native-aot-plugins/plugins"
+          dotnet publish Samples/Plugins/NativeAotHost/NativeAotHost.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/native-aot-plugins"
+          dotnet publish Samples/Plugins/NativeGreetingPlugin/NativeGreetingPlugin.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/native-aot-plugins/plugins"
           sample="$RUNNER_TEMP/native-aot-plugins/NativeAotPlugins"
           host_output=$("$sample")
           test "$host_output" = 'Hello from the host, FactoryGenerator!'
@@ -48,8 +48,8 @@ jobs:
           test "$native_plugin_output" = 'Hello from a native plugin DLL, FactoryGenerator!'
       - name: Smoke test managed plugin sample
         run: |
-          dotnet publish Samples/NativeAotPlugins/ManagedHost/ManagedHost.csproj --configuration Release --output "$RUNNER_TEMP/managed-plugins"
-          dotnet publish Samples/NativeAotPlugins/ManagedGreetingPlugin/ManagedGreetingPlugin.csproj --configuration Release --output "$RUNNER_TEMP/managed-plugins/plugins"
+          dotnet publish Samples/Plugins/ManagedHost/ManagedHost.csproj --configuration Release --output "$RUNNER_TEMP/managed-plugins"
+          dotnet publish Samples/Plugins/ManagedGreetingPlugin/ManagedGreetingPlugin.csproj --configuration Release --output "$RUNNER_TEMP/managed-plugins/plugins"
           plugin_output=$(dotnet "$RUNNER_TEMP/managed-plugins/ManagedPlugins.dll" --plugin-dir "$RUNNER_TEMP/managed-plugins/plugins")
           test "$plugin_output" = 'Hello from a managed plugin DLL, FactoryGenerator!'
 

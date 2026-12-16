@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using FactoryGenerator;
 using HostServices.Generated;
-using NativeAotPlugins.Contracts;
+using Plugins.Contracts;
 
 using var baseContainer = new DependencyInjectionContainer();
 switch (args)

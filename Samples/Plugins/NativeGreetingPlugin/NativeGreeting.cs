@@ -1,7 +1,7 @@
 using FactoryGenerator.Attributes;
-using NativeAotPlugins.Contracts;
+using Plugins.Contracts;
 
-namespace NativeAotPlugins.NativeGreetingPlugin;
+namespace Plugins.NativeGreetingPlugin;
 
 [Inject]
 public sealed class NativeGreeting(IGreetingContext context) : IGreeting

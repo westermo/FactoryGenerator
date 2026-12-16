@@ -1,4 +1,4 @@
-namespace NativeAotPlugins.Contracts;
+namespace Plugins.Contracts;
 
 public interface IGreeting
 {

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace NativeAotPlugins.Host;
+namespace Plugins.NativeAotHost;
 
 /// <summary>
 /// A plugin published as a Native AOT shared library and called through its C exports.
