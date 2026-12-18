@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797611177696,
+  "lastUpdate": 1797611179455,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -3608,6 +3608,90 @@ window.BENCHMARK_DATA = {
             "value": 353138.85299479164,
             "unit": "ns",
             "range": "± 101043.29776891205"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "carl.andersson@westermo.com",
+            "name": "caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "carl.andersson@westermo.com",
+            "name": "caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "distinct": true,
+          "id": "82465c3a419e95068c767adf968f1799dac8d878",
+          "message": "Save uncommitted changes",
+          "timestamp": "2026-12-18T17:17:08+01:00",
+          "tree_id": "3bb39ac35af96859bfd19ea5a52c10d3ab0a3900",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/82465c3a419e95068c767adf968f1799dac8d878"
+        },
+        "date": 1797611179442,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 5704670.749730604,
+            "unit": "ns",
+            "range": "± 405169.09130865673"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 2834759.4557291665,
+            "unit": "ns",
+            "range": "± 441583.61247865314"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph",
+            "value": 437666.1232421875,
+            "unit": "ns",
+            "range": "± 138879.99527397577"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 2914278.8153782897,
+            "unit": "ns",
+            "range": "± 57287.1847393884"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 1232779.810546875,
+            "unit": "ns",
+            "range": "± 12897.705972683927"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 8952.601688639323,
+            "unit": "ns",
+            "range": "± 129.0464976994375"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 194702.0009765625,
+            "unit": "ns",
+            "range": "± 1882.4268919270412"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 352531.0960286458,
+            "unit": "ns",
+            "range": "± 6493.821902697483"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 350290.89488002233,
+            "unit": "ns",
+            "range": "± 18775.336160546507"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 232465.86962890625,
+            "unit": "ns",
+            "range": "± 1737.7382490510136"
           }
         ]
       }
