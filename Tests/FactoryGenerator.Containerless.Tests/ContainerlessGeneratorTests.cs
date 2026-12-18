@@ -564,11 +564,167 @@ public class ContainerlessGeneratorTests
     }
 
     [Test]
+    public void FuncWithArgumentsPassesThemToTheImplementationAndResolvesTheRest()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp
+            {
+                string Run();
+            }
+
+            public interface IClock
+            {
+                string Now { get; }
+            }
+
+            public interface ITheme
+            {
+                string Name { get; }
+            }
+
+            public interface IGreeter
+            {
+                string Greet();
+            }
+
+            public interface IWidget
+            {
+                int Id { get; }
+            }
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock
+            {
+                public string Now => "noon";
+            }
+
+            [Inject]
+            public sealed class DefaultTheme : ITheme
+            {
+                public string Name => "default";
+            }
+
+            [Inject]
+            public sealed class Greeter(string name, IClock clock, ITheme theme, string greeting) : IGreeter
+            {
+                public string Greet() => $"{greeting} {name} at {clock.Now} ({theme.Name})";
+            }
+
+            [Inject, Boolean("Loud")]
+            public sealed class LoudGreeter(string name, string greeting, ITheme theme) : IGreeter
+            {
+                public string Greet() => $"{greeting.ToUpperInvariant()} {name.ToUpperInvariant()} ({theme.Name})";
+            }
+
+            [Inject]
+            public sealed class Widget(int id, IClock clock) : IWidget
+            {
+                public int Id => id;
+            }
+
+            [Inject]
+            public sealed class App(Func<string, string, IGreeter> greeters, Func<int, IWidget> widgets) : IApp
+            {
+                public string Run()
+                {
+                    var first = widgets(1);
+                    var second = widgets(2);
+                    return $"{greeters("Ada", "Hello").Greet()}|{greeters("Bob", "Hi").Greet()}|{first.Id},{second.Id}";
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run(bool loud)
+                {
+                    using var root = IApp.Resolve(loud);
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe(false).ShouldBe("Hello Ada at noon (default)|Hi Bob at noon (default)|1,2");
+        assembly.Probe(true).ShouldBe("HELLO ADA (default)|HI BOB (default)|1,2");
+    }
+
+    [Test]
+    public void FuncArgumentsShadowServicesOfTheSameType()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp
+            {
+                string Run();
+            }
+
+            public interface ITheme
+            {
+                string Name { get; }
+            }
+
+            public interface IPanel
+            {
+                string Theme { get; }
+            }
+
+            [Inject]
+            public sealed class DefaultTheme : ITheme
+            {
+                public string Name => "default";
+            }
+
+            public sealed class CustomTheme(string name) : ITheme
+            {
+                public string Name => name;
+            }
+
+            [Inject]
+            public sealed class Panel(ITheme theme) : IPanel
+            {
+                public string Theme => theme.Name;
+            }
+
+            [Inject]
+            public sealed class App(Func<ITheme, IPanel> panels, IPanel panel) : IApp
+            {
+                public string Run() => $"{panels(new CustomTheme("custom")).Theme}|{panel.Theme}";
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("custom|default");
+    }
+
+    [Test]
     [Arguments("CycleThroughServices")]
     [Arguments("CycleThroughCollection")]
     [Arguments("EntryPointIsAClass")]
     [Arguments("EntryPointWithoutImplementation")]
     [Arguments("ContainerDependency")]
+    [Arguments("UnusedFuncArgument")]
+    [Arguments("UnusedFuncArgumentInKeyedImplementation")]
+    [Arguments("FuncArgumentsForSingleton")]
     public void InvalidWorldsAreReportedAtCompileTime(string scenario)
     {
         var (body, expected) = scenario switch
@@ -606,6 +762,31 @@ public class ContainerlessGeneratorTests
                 public interface IApp;
                 [Inject] public sealed class App(FactoryGenerator.IContainer container) : IApp;
                 """, "FG009"),
+            "UnusedFuncArgument" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IWidget;
+                [Inject] public sealed class Widget(string name) : IWidget;
+                [Inject] public sealed class App(System.Func<string, int, IWidget> widgets) : IApp;
+                """, "FG010"),
+            "UnusedFuncArgumentInKeyedImplementation" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IWidget;
+                [Inject] public sealed class Widget(string name) : IWidget;
+                [Inject, Boolean("Plain")] public sealed class PlainWidget : IWidget;
+                [Inject] public sealed class App(System.Func<string, IWidget> widgets) : IApp;
+                """, "FG010"),
+            "FuncArgumentsForSingleton" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IWidget;
+                [Inject, Singleton] public sealed class Widget(string name) : IWidget;
+                [Inject] public sealed class App(System.Func<string, IWidget> widgets) : IApp;
+                """, "FG010"),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario))
         };
 

@@ -36,5 +36,13 @@ namespace FactoryGenerator.Containerless
             category: DiagnosticCategory,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor InvalidFuncArguments = new(
+            id: "FG010",
+            title: "Func arguments cannot be passed to the implementation",
+            messageFormat: "{0}",
+            category: DiagnosticCategory,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }

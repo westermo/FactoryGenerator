@@ -14,3 +14,4 @@ FG006 | FactoryGenerator | Error | Invalid containerless entry point
 FG007 | FactoryGenerator | Error | Entry point has no implementation
 FG008 | FactoryGenerator | Error | Implementation is not accessible
 FG009 | FactoryGenerator | Error | Dependency is not supported without a container
+FG010 | FactoryGenerator | Error | Func arguments cannot be passed to the implementation
