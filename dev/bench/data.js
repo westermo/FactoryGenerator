@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797860807138,
+  "lastUpdate": 1797860809206,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -4280,6 +4280,90 @@ window.BENCHMARK_DATA = {
             "value": 176735.82393973213,
             "unit": "ns",
             "range": "± 3115.9887379517936"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fb0cc36ee07a49fa33cf3ea51af605c36e2b34f1",
+          "message": "Support IMap<TKey, TResult> in containerless worlds (#41)\n\n* Support IMap<TKey, TResult> in containerless worlds\n\nA containerless world now shares one generated map per IMap service. Each\nlookup resolves the mapped service like a Func<T> call: transient\nimplementations are constructed anew, singletons are the world's instance,\nand all-gated services map to null unless a key is set or they are\noverridden. Ambiguous maps report FG005 and cycles through a map FG003.\n\nThe IMap member rendering and Func/Lazy map availability move into\nFactoryGenerator.Core so both generators share them.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix containerless map edge cases\n\nFully qualify generated map types and use safe unique map and resolver names. Preserve override and key conditions for shared services used across deferred regions, and evaluate map availability on each lookup. Add regressions for naming, overrides, singleton ownership, transient disposal, Func<IMap>, and feature-switch changes.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix containerless map review findings\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix containerless map review edge cases\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-21T14:39:07+01:00",
+          "tree_id": "a48fb098df5d1524a79da5ca67cf71bfa4718bc5",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/fb0cc36ee07a49fa33cf3ea51af605c36e2b34f1"
+        },
+        "date": 1797860809191,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 5756947.567708333,
+            "unit": "ns",
+            "range": "± 294737.54626926174"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 2712069.3703125,
+            "unit": "ns",
+            "range": "± 380915.72926680266"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph",
+            "value": 377401.53942871094,
+            "unit": "ns",
+            "range": "± 7102.237687563192"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 2738538.5104166665,
+            "unit": "ns",
+            "range": "± 117714.63447148215"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 1219722.0863620923,
+            "unit": "ns",
+            "range": "± 30457.64450083656"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 9240.07468523298,
+            "unit": "ns",
+            "range": "± 74.74334951415051"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 231706.939453125,
+            "unit": "ns",
+            "range": "± 1240.0798676483198"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 380332.694609375,
+            "unit": "ns",
+            "range": "± 9426.873906073139"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 516065.4125,
+            "unit": "ns",
+            "range": "± 186722.30271660065"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 273651.7469951923,
+            "unit": "ns",
+            "range": "± 3487.8924791118548"
           }
         ]
       }
