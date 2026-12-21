@@ -199,7 +199,7 @@ namespace FactoryGenerator.Containerless
                                                   (condition, key) => condition.Or(Condition.Atom(KeyAtomPrefix + key, true)));
                     var factory = DeferredArgument(NodeKind.Func, entry.ServiceTypeFullName, node, when: when);
                     entries.Add(entry);
-                    factories.Add(when.IsTrue ? factory : () => $"{RenderCondition(when)} ? {factory()} : null");
+                    factories.Add(factory);
                 }
 
                 node.Creation = _ => $"new {className}({string.Join(", ", factories.Select(factory => factory()))})";
@@ -359,13 +359,16 @@ namespace FactoryGenerator.Containerless
             node.Creation = indent =>
             {
                 var body = RenderStatements(node.DeferredRegion!, indent + "    ");
+                var result = when is not null && !when.IsTrue
+                    ? $"{RenderCondition(when)} ? {value()} : null!"
+                    : value();
                 return body.Count == 0
-                    ? $"new {wrapper}({parameters} => {value()})"
-                    : $"new {wrapper}({parameters} =>\r\n{indent}{{\r\n{string.Join("\r\n", body)}\r\n{indent}    return {value()};\r\n{indent}}})";
+                    ? $"new {wrapper}({parameters} => {result})"
+                    : $"new {wrapper}({parameters} =>\r\n{indent}{{\r\n{string.Join("\r\n", body)}\r\n{indent}    return {result};\r\n{indent}}})";
             };
 
             Nodes.Add(node);
-            consumer.Dependencies.Add((node, when ?? Condition.True));
+            consumer.Dependencies.Add((node, Condition.True));
             return () => node.Reference;
         }
 

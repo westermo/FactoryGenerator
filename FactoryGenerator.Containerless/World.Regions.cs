@@ -82,17 +82,11 @@ namespace FactoryGenerator.Containerless
         /// </summary>
         private void PropagateNeeds(List<(WorldNode Node, Condition When)> rootDependencies)
         {
-            foreach (var node in Nodes.Where(node => node.IsUsedAcrossRegions || node.IsLazySingleton))
+            foreach (var node in Nodes.Where(node => node.IsLazySingleton))
                 node.Need = Condition.True;
 
             foreach (var (node, when) in rootDependencies)
                 node.Need = node.Need.Or(when);
-
-            foreach (var owner in Nodes.Where(node => node.DeferredRegion is not null))
-            {
-                foreach (var (node, when) in owner.DeferredDependencies.Where(dependency => dependency.Node.Region == owner.DeferredRegion))
-                    node.Need = node.Need.Or(when);
-            }
 
             for (var i = Nodes.Count - 1; i >= 0; i--)
             {
@@ -101,6 +95,10 @@ namespace FactoryGenerator.Containerless
                     consumer.Need = Condition.True;
 
                 foreach (var (node, when) in consumer.Dependencies.Where(dependency => dependency.Node.Region == consumer.Region))
+                    node.Need = node.Need.Or(consumer.Need.And(when));
+
+                foreach (var (node, when) in consumer.DeferredDependencies.Where(dependency =>
+                             dependency.Node.Region == consumer.DeferredRegion || dependency.Node.IsUsedAcrossRegions))
                     node.Need = node.Need.Or(consumer.Need.And(when));
             }
         }

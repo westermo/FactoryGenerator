@@ -132,11 +132,11 @@ namespace FactoryGenerator
             var valueLookup = resolvers.Count == 0
                 ? string.Empty
                 : "\n            var keyType = key.GetType();"
-                  + string.Concat(resolvers.Select(resolver => $"\n            if (keyType == typeof({resolver.Entry.KeyTypeFullName})) return Resolve_{resolver.Entry.KeyMemberName}();"));
-            var typeLookup = string.Concat(resolvers.Select(resolver =>
-                $"\n            if (typeof(T) == typeof({resolver.Entry.KeyTypeFullName})) return Resolve_{resolver.Entry.KeyMemberName}();"));
-            var resolveMethods = string.Concat(resolvers.Select(resolver =>
-                $"\n\n        private {map.ResultTypeFullName}? Resolve_{resolver.Entry.KeyMemberName}() => {resolver.Expression};"));
+                  + string.Concat(resolvers.Select((resolver, index) => $"\n            if (keyType == typeof({resolver.Entry.KeyTypeFullName})) return Resolve_{index}();"));
+            var typeLookup = string.Concat(resolvers.Select((resolver, index) =>
+                $"\n            if (typeof(T) == typeof({resolver.Entry.KeyTypeFullName})) return Resolve_{index}();"));
+            var resolveMethods = string.Concat(resolvers.Select((resolver, index) =>
+                $"\n\n        private {map.ResultTypeFullName}? Resolve_{index}() => {resolver.Expression};"));
 
             var mapType = map.ServiceTypeFullName;
             var keyTypeName = map.KeyTypeFullName;

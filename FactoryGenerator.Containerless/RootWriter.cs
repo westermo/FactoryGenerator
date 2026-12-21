@@ -1,6 +1,10 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace FactoryGenerator.Containerless
 {
@@ -19,6 +23,32 @@ namespace FactoryGenerator.Containerless
         public static string Write(EntryPointData entry, World world, string toolName, string version)
         {
             var body = world.RenderStatements(world.Root, Indent);
+            var maps = world.Maps.Select((map, index) => (
+                Map: map.Map,
+                OriginalClassName: map.ClassName,
+                ClassName: "Map" + index,
+                Entries: map.Entries)).ToList();
+            foreach (var map in maps)
+            {
+                for (var i = 0; i < body.Count; i++)
+                    body[i] = body[i].Replace(map.Map.ServiceTypeFullName, FullyQualifyTypeName(map.Map.ServiceTypeFullName));
+            }
+
+            foreach (var map in maps)
+            {
+                var originalCreation = $"new {map.OriginalClassName}(";
+                var renamedCreation = $"new {map.ClassName}(";
+                for (var i = 0; i < body.Count; i++)
+                {
+                    var renamedStatement = ReplaceFirst(body[i], originalCreation, renamedCreation);
+                    if (renamedStatement == body[i])
+                        continue;
+
+                    body[i] = renamedStatement;
+                    break;
+                }
+            }
+
             var value = world.Value();
             var statements = world.Overrides.Select(service => $"{Indent}{service.Service}? {service.Local} = overrides?.{service.Property};").ToList();
             if (world.UsesOwnership)
@@ -200,11 +230,19 @@ namespace FactoryGenerator.Containerless
         }}
     }}
 ");
-            foreach (var (map, className, entries) in world.Maps)
-                builder.Append(RenderMap(map, className, entries, toolName, version));
+            foreach (var map in maps)
+                builder.Append(RenderMap(map.Map, map.ClassName, map.Entries, toolName, version));
 
             builder.Append(entry.Namespace is null ? string.Empty : "}\r\n");
             return builder.ToString();
+        }
+
+        private static string ReplaceFirst(string value, string oldValue, string newValue)
+        {
+            var index = value.IndexOf(oldValue);
+            return index < 0
+                ? value
+                : value.Substring(0, index) + newValue + value.Substring(index + oldValue.Length);
         }
 
         /// <summary>
@@ -213,14 +251,29 @@ namespace FactoryGenerator.Containerless
         /// </summary>
         private static string RenderMap(MapData map, string className, List<MapEntry> entries, string toolName, string version)
         {
-            var factories = entries.Select((mapEntry, i) => (Entry: mapEntry, Type: $"global::System.Func<{mapEntry.ServiceTypeFullName}>?", Field: "m_entry" + i, Parameter: "entry" + i)).ToList();
+            var factories = entries.Select((mapEntry, i) => (Entry: mapEntry, Type: $"global::System.Func<{FullyQualifyTypeName(mapEntry.ServiceTypeFullName)}>?", Field: "m_entry" + i, Parameter: "entry" + i)).ToList();
+            var qualifiedMap = new MapData(
+                FullyQualifyTypeName(map.ServiceTypeFullName),
+                map.MemberName,
+                FullyQualifyTypeName(map.KeyTypeFullName),
+                FullyQualifyTypeName(map.ResultTypeFullName),
+                map.Entries.Select(entry => new MapEntry(
+                    FullyQualifyTypeName(entry.KeyTypeFullName),
+                    entry.KeyMemberName,
+                    FullyQualifyTypeName(entry.ServiceTypeFullName))).ToImmutableArray(),
+                map.AmbiguousFamilies);
             var members = GeneratorCore.RenderMapMembers(
-                map,
-                mapEntry => factories.FirstOrDefault(factory => factory.Entry.Equals(mapEntry)) is { Field: { } field } ? field + "?.Invoke()" : null,
+                qualifiedMap,
+                mapEntry => factories.FirstOrDefault(factory =>
+                    FullyQualifyTypeName(factory.Entry.KeyTypeFullName) == mapEntry.KeyTypeFullName
+                    && FullyQualifyTypeName(factory.Entry.ServiceTypeFullName) == mapEntry.ServiceTypeFullName) is { Field: { } field }
+                        ? field + "?.Invoke()"
+                        : null,
                 chainContainer: null);
+            var mapType = FullyQualifyTypeName(map.ServiceTypeFullName);
             return $@"
     [global::System.CodeDom.Compiler.GeneratedCode(""{toolName}"", ""{version}"")]
-    file sealed class {className} : {map.ServiceTypeFullName}
+    file sealed class {className} : {mapType}
     {{
 {string.Concat(factories.Select(factory => $"        private readonly {factory.Type} {factory.Field};\r\n"))}
         public {className}({string.Join(", ", factories.Select(factory => $"{factory.Type} {factory.Parameter}"))})
@@ -230,6 +283,43 @@ namespace FactoryGenerator.Containerless
 {members}
     }}
 ";
+        }
+
+        private static string FullyQualifyTypeName(string typeName) =>
+            new GlobalTypeNameRewriter().Visit(SyntaxFactory.ParseTypeName(typeName))!.ToFullString();
+
+        private sealed class GlobalTypeNameRewriter : CSharpSyntaxRewriter
+        {
+            public override SyntaxNode? VisitQualifiedName(QualifiedNameSyntax node)
+            {
+                var visited = (QualifiedNameSyntax)base.VisitQualifiedName(node)!;
+                return node.Parent is QualifiedNameSyntax parent && parent.Left == node
+                    ? visited
+                    : AddGlobalQualifier(visited);
+            }
+
+            public override SyntaxNode? VisitGenericName(GenericNameSyntax node)
+            {
+                var visited = (GenericNameSyntax)base.VisitGenericName(node)!;
+                return node.Parent is QualifiedNameSyntax parent && parent.Right == node
+                    ? visited
+                    : AddGlobalQualifier(visited);
+            }
+
+            public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node)
+            {
+                var visited = (IdentifierNameSyntax)base.VisitIdentifierName(node)!;
+                return node.Parent is QualifiedNameSyntax or GenericNameSyntax
+                    ? visited
+                    : AddGlobalQualifier(visited);
+            }
+
+            private static NameSyntax AddGlobalQualifier(NameSyntax name) =>
+                name is QualifiedNameSyntax qualified
+                    ? qualified.WithLeft(AddGlobalQualifier(qualified.Left))
+                    : name is AliasQualifiedNameSyntax
+                        ? name
+                        : SyntaxFactory.AliasQualifiedName(SyntaxFactory.IdentifierName("global"), (SimpleNameSyntax)name);
         }
     }
 }
