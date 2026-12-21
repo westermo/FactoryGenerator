@@ -792,6 +792,1062 @@ public class ContainerlessGeneratorTests
     }
 
     [Test]
+    public void GenericServiceMapsAreSharedByTheWorldAndResolveEntriesOnEveryLookup()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp
+            {
+                string Run();
+            }
+
+            public interface IKey;
+            public interface IHandler
+            {
+                string Name { get; }
+            }
+
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Alpha : IKey;
+            public sealed class Beta : IKey;
+            public sealed class Gamma : IKey;
+            public sealed class Unmapped : IKey;
+
+            [Inject]
+            public sealed class AlphaHandler : IHandler<Alpha>
+            {
+                public string Name => "alpha";
+            }
+
+            [Inject, Singleton]
+            public sealed class BetaHandler : IHandler<Beta>
+            {
+                public string Name => "beta";
+            }
+
+            [Inject, Boolean("UseGamma")]
+            public sealed class GammaHandler : IHandler<Gamma>
+            {
+                public string Name => "gamma";
+            }
+
+            public sealed class FakeAlpha : IHandler<Alpha>
+            {
+                public string Name => "fake";
+            }
+
+            public interface IRouter
+            {
+                IMap<IKey, IHandler> Map { get; }
+                IHandler<Beta> Beta { get; }
+            }
+
+            [Inject]
+            public sealed class Router(IMap<IKey, IHandler> map, IHandler<Beta> beta) : IRouter
+            {
+                public IMap<IKey, IHandler> Map => map;
+                public IHandler<Beta> Beta => beta;
+            }
+
+            [Inject]
+            public sealed class App(IRouter router, IMap<IKey, IHandler> map, Lazy<IMap<IKey, object>> objects) : IApp
+            {
+                public string Run() => string.Join("|",
+                    ReferenceEquals(router.Map, map),
+                    ReferenceEquals(map.Get(new Alpha()), map.Get<Alpha>()),
+                    ReferenceEquals(map.Get(new Beta()), map.Get<Beta>()) && ReferenceEquals(map.Get<Beta>(), router.Beta),
+                    map.Get<Alpha>().Name,
+                    map.GetOrDefault(new Gamma())?.Name ?? "null",
+                    map.GetOrDefault<Unmapped>()?.Name ?? "null",
+                    Throws(() => map.Get(new Unmapped())),
+                    Throws(() => map.Get<Gamma>()),
+                    ((IHandler)objects.Value.Get(new Beta())).Name);
+
+                private static string Throws(Func<IHandler> lookup)
+                {
+                    try
+                    {
+                        return lookup().Name;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return "throws";
+                    }
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run(bool useGamma, bool overrideAlpha)
+                {
+                    using var root = IApp.Resolve(useGamma, overrideAlpha ? new() { Handler_Alpha = new FakeAlpha() } : null);
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe(false, false).ShouldBe("True|False|True|alpha|null|null|throws|throws|beta");
+        assembly.Probe(true, false).ShouldBe("True|False|True|alpha|gamma|null|throws|gamma|beta");
+        assembly.Probe(false, true).ShouldBe("True|True|True|fake|null|null|throws|throws|beta");
+    }
+
+    [Test]
+    public void MapOnlySingletonsAreLazyWorldOwnedAndTransientsAreCallerOwned()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Built { get; } = new();
+                public static List<string> Disposed { get; } = new();
+            }
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler { }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Alpha : IKey;
+            public sealed class Beta : IKey;
+
+            [Inject, Singleton]
+            public sealed class AlphaHandler : IHandler<Alpha>, IDisposable
+            {
+                public AlphaHandler() => Log.Built.Add("alpha");
+                public void Dispose() => Log.Disposed.Add("alpha");
+            }
+
+            [Inject]
+            public sealed class BetaHandler : IHandler<Beta>, IDisposable
+            {
+                public BetaHandler() => Log.Built.Add("beta");
+                public void Dispose() => Log.Disposed.Add("beta");
+            }
+
+            [Inject]
+            public sealed class App(IMap<IKey, IHandler> map, Func<IMap<IKey, IHandler>> mapFactory) : IApp
+            {
+                public string Run()
+                {
+                    var before = string.Join(",", Log.Built);
+                    var sameMap = ReferenceEquals(map, mapFactory());
+                    var firstAlpha = map.Get<Alpha>();
+                    var secondAlpha = map.Get<Alpha>();
+                    var firstBeta = (IDisposable)map.Get<Beta>();
+                    var secondBeta = (IDisposable)map.Get<Beta>();
+                    var afterLookups = string.Join(",", Log.Built);
+                    firstBeta.Dispose();
+                    secondBeta.Dispose();
+                    return $"{before}|{afterLookups}|{sameMap}|{ReferenceEquals(firstAlpha, secondAlpha)}";
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var root = IApp.Resolve();
+                    var result = root.Run();
+                    var beforeRootDisposal = string.Join(",", Log.Disposed);
+                    root.Dispose();
+                    return $"{result}|{beforeRootDisposal}|{string.Join(",", Log.Disposed)}";
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("|alpha,beta,beta|True|True|beta,beta|beta,beta,alpha");
+    }
+
+    [Test]
+    public void MapSingletonOverrideDoesNotConstructTheOverriddenImplementation()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Entries { get; } = new();
+            }
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Beta : IKey;
+
+            [Inject]
+            public sealed class Bomb
+            {
+                public Bomb() => throw new InvalidOperationException("The overridden dependency was constructed.");
+            }
+
+            [Inject, Singleton]
+            public sealed class BetaHandler(Bomb bomb) : IHandler<Beta>, IDisposable
+            {
+                public string Name => "real";
+                public void Dispose() => Log.Entries.Add("real disposed");
+            }
+
+            public sealed class FakeBeta : IHandler<Beta>
+            {
+                public string Name => "fake";
+                public void Dispose() => Log.Entries.Add("fake disposed");
+            }
+
+            [Inject]
+            public sealed class App(IHandler<Beta> beta, IMap<IKey, IHandler> map) : IApp
+            {
+                public string Run() =>
+                    $"{beta.Name}|{map.Get<Beta>().Name}|{map.Get<Beta>().Name}|{string.Join(",", Log.Entries)}";
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var root = IApp.Resolve(new() { Handler_Beta = new FakeBeta() });
+                    var result = root.Run();
+                    root.Dispose();
+                    return $"{result}|{string.Join(",", Log.Entries)}";
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("fake|fake|fake||");
+    }
+
+    [Test]
+    public void MapAvailabilityTracksFeatureSwitchChangesOnEveryLookup()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+            [assembly: FeatureSwitch("Containerless.Tests.MapFeature")]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler<T> where T : IKey { string Name { get; } }
+            public sealed class Alpha : IKey;
+
+            [Inject, Boolean("Containerless.Tests.MapFeature")]
+            public sealed class AlphaHandler : IHandler<Alpha>
+            {
+                public string Name => "alpha";
+            }
+
+            [Inject]
+            public sealed class App(IMap<IKey, object> map) : IApp
+            {
+                public string Run()
+                {
+                    var disabled = map.GetOrDefault<Alpha>() is null;
+                    AppContext.SetSwitch("Containerless.Tests.MapFeature", true);
+                    var enabled = map.GetOrDefault<Alpha>() is not null;
+                    AppContext.SetSwitch("Containerless.Tests.MapFeature", false);
+                    var disabledAgain = map.GetOrDefault<Alpha>() is null;
+                    return $"{disabled}|{enabled}|{disabledAgain}";
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.MapFeature", false);
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("True|True|True");
+    }
+
+    [Test]
+    public void GatedMapEntryCanBeResolvedThroughAnOverrideWhileItsKeyIsFalse()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler<T> where T : IKey { string Name { get; } }
+            public sealed class Alpha : IKey;
+
+            [Inject, Boolean("UseAlpha")]
+            public sealed class AlphaHandler : IHandler<Alpha>
+            {
+                public string Name => throw new InvalidOperationException("The gated implementation was constructed.");
+            }
+
+            public sealed class FakeAlpha : IHandler<Alpha>
+            {
+                public string Name => "fake";
+            }
+
+            [Inject]
+            public sealed class App(IMap<IKey, object> map) : IApp
+            {
+                public string Run() => map.GetOrDefault<Alpha>() is IHandler<Alpha> handler ? handler.Name : "null";
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    using var root = IApp.Resolve(false, new() { Handler_Alpha = new FakeAlpha() });
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("fake");
+    }
+
+    [Test]
+    public void GenericMapsUseQualifiedTypesAndUniqueGeneratedNames()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace A.B
+            {
+                public interface IKey;
+                public sealed class Key : IKey;
+            }
+
+            namespace A_B
+            {
+                public interface IKey;
+                public sealed class Key : IKey;
+            }
+
+            namespace Sample
+            {
+                public sealed class FactoryGenerator;
+
+                public interface IApp
+                {
+                    string Run();
+                }
+
+                public interface IHandler
+                {
+                    string Name { get; }
+                }
+
+                public interface IHandler<T> : IHandler;
+
+                [Inject]
+                public sealed class NestedHandler : IHandler<A.B.Key>
+                {
+                    public string Name => "nested";
+                }
+
+                [Inject]
+                public sealed class UnderscoredHandler : IHandler<A_B.Key>
+                {
+                    public string Name => "underscored";
+                }
+
+                [Inject]
+                public sealed class ArrayHandler : IHandler<int[]>
+                {
+                    public string Name => "array";
+                }
+
+                [Inject]
+                public sealed class IntHandler : IHandler<int>
+                {
+                    public string Name => "int";
+                }
+
+                [Inject]
+                public sealed class MapHandler : IHandler<global::FactoryGenerator.IMap<int, object>>
+                {
+                    public string Name => "map";
+                }
+
+                [Inject]
+                public sealed class NativeIntHandler : IHandler<nint>
+                {
+                    public string Name => "native";
+                }
+
+                [Inject]
+                public sealed class App(
+                    global::FactoryGenerator.IMap<A.B.IKey, IHandler> nested,
+                    global::FactoryGenerator.IMap<A_B.IKey, IHandler> underscored,
+                    global::FactoryGenerator.IMap<object, IHandler> all,
+                    global::FactoryGenerator.IMap<global::FactoryGenerator.IMap<int, object>, IHandler> maps,
+                    global::FactoryGenerator.IMap<int, object> integers,
+                    global::FactoryGenerator.IMap<nint, dynamic> native) : IApp
+                {
+                    public string Run() => string.Join("|",
+                        nested.Get(new A.B.Key()).Name,
+                        underscored.Get(new A_B.Key()).Name,
+                        all.Get(new A.B.Key()).Name,
+                        all.Get(new A_B.Key()).Name,
+                        all.Get(new int[] { 1 }).Name,
+                        maps.Get<global::FactoryGenerator.IMap<int, object>>().Name,
+                        ((IHandler)integers.Get<int>()).Name,
+                        native.Get<nint>().Name);
+                }
+
+                public static class Probe
+                {
+                    public static string Run()
+                    {
+                        using var root = IApp.Resolve();
+                        return root.Run();
+                    }
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("nested|underscored|nested|underscored|array|map|int|native");
+    }
+
+    [Test]
+    public void MapImplementationsDoNotShadowUserMapTypesWhenEarlierMapIsUnavailable()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace A.B
+            {
+                public interface IKey;
+                public sealed class Key : IKey;
+            }
+
+            namespace A_B
+            {
+                public interface IKey;
+                public sealed class Key : IKey;
+            }
+
+            namespace Sample
+            {
+                public interface IApp { string Run(); }
+                public interface IHandler { string Name { get; } }
+                public interface IHandler<T> : IHandler;
+
+                [Inject]
+                public sealed class FirstHandler : IHandler<A.B.Key>
+                {
+                    public string Name => "first";
+                }
+
+                [Inject]
+                public sealed class SecondHandler : IHandler<A_B.Key>
+                {
+                    public string Name => "second";
+                }
+
+                [Inject, Boolean("UseAlternate")]
+                public sealed class Alternate(global::FactoryGenerator.IMap<A.B.IKey, IHandler> map) : IApp
+                {
+                    public string Run() => map.Get(new A.B.Key()).Name;
+                }
+
+                [Inject]
+                public sealed class Map0(global::FactoryGenerator.IMap<A_B.IKey, IHandler> map) : IApp
+                {
+                    public string Run() => map.Get(new A_B.Key()).Name;
+                }
+
+                public sealed class FactoryGenerator;
+
+                public static class Probe
+                {
+                    public static string Run()
+                    {
+                        using var root = IApp.Resolve(false);
+                        return root.Run();
+                    }
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("second");
+    }
+
+    [Test]
+    public void MapFactoryConstructsSharedDependenciesAfterAnOverriddenConsumerIsSkipped()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Built { get; } = new();
+                public static List<string> Disposed { get; } = new();
+            }
+
+            public interface IApp { string Run(); }
+            public interface IConsumer;
+            public interface IClock { string Name { get; } }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Key : IKey;
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock, IDisposable
+            {
+                public string Name => "clock";
+                public Clock() => Log.Built.Add("Clock");
+                public void Dispose() => Log.Disposed.Add("Clock");
+            }
+
+            [Inject]
+            public sealed class Consumer(IClock clock) : IConsumer;
+
+            public sealed class FakeConsumer : IConsumer;
+
+            [Inject]
+            public sealed class Handler : IHandler<Key>
+            {
+                private readonly IClock m_clock;
+
+                public Handler(IClock clock)
+                {
+                    m_clock = clock;
+                    Log.Built.Add("Handler");
+                }
+
+                public string Name => m_clock.Name;
+            }
+
+            [Inject]
+            public sealed class App(IConsumer consumer, IMap<IKey, IHandler> map) : IApp
+            {
+                public string Run() => map.Get<Key>().Name;
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var root = IApp.Resolve(overrides: new() { Consumer = new FakeConsumer() });
+                    var beforeLookup = string.Join(",", Log.Built);
+                    var result = root.Run();
+                    var beforeDisposal = string.Join(",", Log.Disposed);
+                    root.Dispose();
+                    return $"{beforeLookup}|{result}|{string.Join(",", Log.Built)}|{beforeDisposal}|{string.Join(",", Log.Disposed)}";
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("|clock|Clock,Handler||Clock");
+    }
+
+    [Test]
+    public void SharedMapServiceBranchesFollowFeatureSwitchChanges()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+            [assembly: FeatureSwitch("Containerless.Tests.SharedMapBranch")]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Key : IKey;
+
+            [Inject, Singleton]
+            public sealed class FallbackHandler : IHandler<Key>
+            {
+                public string Name => "fallback";
+            }
+
+            [Inject, Singleton, Boolean("Containerless.Tests.SharedMapBranch")]
+            public sealed class SwitchHandler : IHandler<Key>
+            {
+                public string Name => "switch";
+            }
+
+            [Inject]
+            public sealed class App(IHandler<Key> direct, IMap<IKey, IHandler> map) : IApp
+            {
+                public string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.SharedMapBranch", true);
+                    var enabled = map.Get<Key>().Name;
+                    AppContext.SetSwitch("Containerless.Tests.SharedMapBranch", false);
+                    var disabled = map.Get<Key>().Name;
+                    return $"{direct.Name}|{enabled}|{disabled}";
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.SharedMapBranch", false);
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("fallback|switch|fallback");
+    }
+
+    [Test]
+    public void DeferredFactoryDependenciesDoNotInheritTheAppFeatureSwitch()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+            [assembly: FeatureSwitch("Containerless.Tests.DeferredApp")]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IWidget { string Name { get; } }
+
+            [Inject]
+            public sealed class Widget : IWidget
+            {
+                public string Name => "widget";
+            }
+
+            [Inject, Boolean("Containerless.Tests.DeferredApp")]
+            public sealed class App(Func<IWidget> widgets) : IApp
+            {
+                public string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.DeferredApp", false);
+                    return widgets().Name;
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.DeferredApp", true);
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("widget");
+    }
+
+    [Test]
+    public void DynamicMapEntriesUseRuntimeObjectTypesAndEscapedDynamicTypesRemainQualified()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Escaped
+            {
+                public sealed class @dynamic;
+            }
+
+            namespace Sample
+            {
+                public interface IApp { string Run(); }
+                public interface IHandler { string Name { get; } }
+                public interface IHandler<T> : IHandler;
+
+                [Inject]
+                public sealed class DynamicHandler : IHandler<object>
+                {
+                    public string Name => "dynamic";
+                }
+
+                [Inject, Self]
+                public sealed class DynamicHandlerFactory
+                {
+                    [Inject]
+                    public IHandler<dynamic> Create() => new DynamicHandler();
+                }
+
+                [Inject]
+                public sealed class EscapedDynamicHandler : IHandler<Escaped.@dynamic>
+                {
+                    public string Name => "escaped";
+                }
+
+                [Inject]
+                public sealed class App(IMap<dynamic, IHandler> map) : IApp
+                {
+                    public string Run() => $"{map.Get<dynamic>().Name}|{map.Get<Escaped.@dynamic>().Name}";
+                }
+
+                public static class Probe
+                {
+                    public static string Run()
+                    {
+                        using var root = IApp.Resolve();
+                        return root.Run();
+                    }
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("dynamic|escaped");
+    }
+
+    [Test]
+    public void GlobalGenericEntryPointIsQualifiedWithoutRewrappingItsAlias()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<IApp<int>>]
+
+            public interface IApp<T> { string Run(); }
+
+            [Inject]
+            public sealed class App : IApp<int>
+            {
+                public string Run() => "ok";
+            }
+
+            namespace Sample
+            {
+                public static class Probe
+                {
+                    public static string Run()
+                    {
+                        using var root = global::IApp<int>.Resolve();
+                        return root.Run();
+                    }
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("ok");
+    }
+
+    [Test]
+    public void MapHelpersDoNotConflictWithEntryPointForwarders()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp { string Map0(); }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler;
+            public sealed class Key : IKey;
+
+            [Inject]
+            public sealed class Handler : IHandler<Key>
+            {
+                public string Name => "handler";
+            }
+
+            [Inject]
+            public sealed class App(IMap<IKey, IHandler> map) : IApp
+            {
+                public string Map0() => map.Get<Key>().Name;
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    using var root = IApp.Resolve();
+                    return root.Map0();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("handler");
+    }
+
+    [Test]
+    public void GlobalUserMapTypeIsNotConfusedWithGeneratedMapHelpers()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<IApp>]
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler;
+            public sealed class Key : IKey;
+
+            [Inject]
+            public sealed class Handler : IHandler<Key>
+            {
+                public string Name => "handler";
+            }
+
+            [Inject]
+            public sealed class Map0(IMap<IKey, IHandler> map) : IApp
+            {
+                public string Run() => map.Get<Key>().Name;
+            }
+
+            namespace Sample
+            {
+                public static class Probe
+                {
+                    public static string Run()
+                    {
+                        using var root = global::IApp.Resolve();
+                        return root.Run();
+                    }
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("handler");
+    }
+
+    [Test]
+    public void NestedMapsReserveDistinctGeneratedHelperNames()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public interface ISecondaryKey;
+            public interface ISecondaryHandler { string Name { get; } }
+            public interface ISecondaryHandler<T> : ISecondaryHandler where T : ISecondaryKey;
+            public sealed class Key : IKey;
+            public sealed class SecondaryKey : ISecondaryKey;
+
+            [Inject]
+            public sealed class SecondaryHandler : ISecondaryHandler<SecondaryKey>
+            {
+                public string Name => "nested";
+            }
+
+            [Inject]
+            public sealed class Handler(IMap<ISecondaryKey, ISecondaryHandler> nested) : IHandler<Key>
+            {
+                public string Name => nested.Get<SecondaryKey>().Name;
+            }
+
+            [Inject]
+            public sealed class App(IMap<IKey, IHandler> map) : IApp
+            {
+                public string Run() => map.Get<Key>().Name;
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("nested");
+    }
+
+    [Test]
+    public void ExplicitLazyAndFuncMapRegistrationsTakePrecedenceOverInferredMaps()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Key : IKey;
+
+            [Inject]
+            public sealed class GeneratedHandler : IHandler<Key>
+            {
+                public string Name => "generated";
+            }
+
+            public sealed class ExplicitHandler : IHandler
+            {
+                public string Name => "explicit";
+            }
+
+            public sealed class ExplicitMap : IMap<IKey, IHandler>
+            {
+                public IHandler Get(IKey key) => new ExplicitHandler();
+                public IHandler? GetOrDefault(IKey key) => new ExplicitHandler();
+                public IHandler Get<T>() where T : IKey => new ExplicitHandler();
+                public IHandler? GetOrDefault<T>() where T : IKey => new ExplicitHandler();
+            }
+
+            [Inject, Self]
+            public sealed class Registrations
+            {
+                [Inject]
+                public Lazy<IMap<IKey, IHandler>> CreateLazy() => new(() => new ExplicitMap());
+
+                [Inject]
+                public Func<IMap<IKey, IHandler>> CreateFactory() => () => new ExplicitMap();
+            }
+
+            [Inject]
+            public sealed class App(
+                IMap<IKey, IHandler> map,
+                Lazy<IMap<IKey, IHandler>> lazyMap,
+                Func<IMap<IKey, IHandler>> mapFactory) : IApp
+            {
+                public string Run() => $"{map.Get<Key>().Name}|{lazyMap.Value.Get<Key>().Name}|{mapFactory().Get<Key>().Name}";
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("generated|explicit|explicit");
+    }
+
+    [Test]
+    public void SharedDisposableSingletonIsDisposedAfterItsEagerConsumer()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Disposed { get; } = new();
+            }
+
+            public interface IApp { void Run(); }
+            public interface IClock;
+            public interface IConsumer;
+            public interface IKey;
+            public interface IHandler;
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Key : IKey;
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock, IDisposable
+            {
+                public void Dispose() => Log.Disposed.Add("Clock");
+            }
+
+            [Inject]
+            public sealed class Consumer(IClock clock) : IConsumer, IDisposable
+            {
+                public void Dispose() => Log.Disposed.Add("Consumer");
+            }
+
+            [Inject]
+            public sealed class Handler(IClock clock) : IHandler<Key>;
+
+            [Inject]
+            public sealed class App(IConsumer consumer, IMap<IKey, IHandler> map) : IApp
+            {
+                public void Run() => map.Get<Key>();
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var root = IApp.Resolve();
+                    root.Run();
+                    root.Dispose();
+                    return string.Join(",", Log.Disposed);
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("Consumer,Clock");
+    }
+
+    [Test]
     [Arguments("CycleThroughServices")]
     [Arguments("CycleThroughCollection")]
     [Arguments("EntryPointIsAStruct")]
@@ -801,6 +1857,8 @@ public class ContainerlessGeneratorTests
     [Arguments("UnusedFuncArgument")]
     [Arguments("UnusedFuncArgumentInKeyedImplementation")]
     [Arguments("FuncArgumentsForSingleton")]
+    [Arguments("AmbiguousMap")]
+    [Arguments("CycleThroughMap")]
     public void InvalidWorldsAreReportedAtCompileTime(string scenario)
     {
         var (body, expected) = scenario switch
@@ -869,6 +1927,29 @@ public class ContainerlessGeneratorTests
                 [Inject, Singleton] public sealed class Widget(string name) : IWidget;
                 [Inject] public sealed class App(System.Func<string, IWidget> widgets) : IApp;
                 """, "FG010"),
+            "AmbiguousMap" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IKey;
+                public interface IBase;
+                public interface IFirst<T> : IBase where T : IKey;
+                public interface ISecond<T> : IBase where T : IKey;
+                public sealed class Alpha : IKey;
+                [Inject] public sealed class First : IFirst<Alpha>;
+                [Inject] public sealed class Second : ISecond<Alpha>;
+                [Inject] public sealed class App(FactoryGenerator.IMap<IKey, IBase> map) : IApp;
+                """, "FG005"),
+            "CycleThroughMap" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IKey;
+                public interface IHandler<T> where T : IKey;
+                public sealed class Alpha : IKey;
+                [Inject] public sealed class AlphaHandler(FactoryGenerator.IMap<IKey, object> map) : IHandler<Alpha>;
+                [Inject] public sealed class App(FactoryGenerator.IMap<IKey, object> map) : IApp;
+                """, "FG003"),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario))
         };
 

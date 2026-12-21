@@ -20,7 +20,10 @@ namespace FactoryGenerator.Containerless
         private readonly InjectionAnalysis m_analysis;
         private readonly HashSet<string> m_available;
         private readonly Dictionary<InjectionData, WorldNode> m_shared = new();
-        private readonly List<InjectionData> m_path = new();
+        private readonly Dictionary<string, MapData> m_generatedMaps;
+        private readonly Dictionary<string, MapData> m_ambiguousMaps;
+        private readonly Dictionary<string, WorldNode> m_maps = new(StringComparer.Ordinal);
+        private readonly List<(object Key, string Name)> m_path = new();
         private readonly HashSet<string> m_keys = new(StringComparer.Ordinal);
         private readonly List<ParameterData> m_externals = new();
         private readonly HashSet<(string, string)> m_seenExternals = new();
@@ -35,9 +38,14 @@ namespace FactoryGenerator.Containerless
             m_analysis = analysis;
             m_localNames = new HashSet<string>(reservedNames, StringComparer.Ordinal);
             m_available = WithDeferredRequests(analysis);
+            m_generatedMaps = analysis.Maps.Where(map => !map.IsAmbiguous).ToDictionary(map => map.ServiceTypeFullName, StringComparer.Ordinal);
+            m_ambiguousMaps = analysis.Maps.Where(map => map.IsAmbiguous).ToDictionary(map => map.ServiceTypeFullName, StringComparer.Ordinal);
         }
 
         public List<WorldNode> Nodes { get; } = new();
+
+        /// <summary>The generated maps the world uses, with the class each is rendered as and the entries it can resolve.</summary>
+        public List<(MapData Map, string ClassName, List<MapEntry> Entries)> Maps { get; } = new();
 
         /// <summary>The entry point's value, as an expression over <see cref="Nodes"/>.</summary>
         public Func<string> Value { get; private set; } = () => string.Empty;
@@ -135,18 +143,11 @@ namespace FactoryGenerator.Containerless
             if (shared && m_shared.TryGetValue(injection, out var existing))
                 return existing;
 
-            var cycleStart = m_path.IndexOf(injection);
-            if (cycleStart >= 0)
-            {
-                var cycle = m_path.Skip(cycleStart).Append(injection).Select(item => item.TypeFullName);
-                throw new GeneratorDiagnosticException(CyclicDependency, $"Cyclic dependency detected: {string.Join(" -> ", cycle)}.");
-            }
-
+            EnterPath(injection, injection.TypeFullName);
             if (!injection.IsPublic && injection.AssemblyName != m_analysis.AssemblyName)
                 throw new GeneratorDiagnosticException(ContainerlessDiagnostics.InaccessibleImplementation,
                     $"{injection.TypeFullName} from {injection.AssemblyName} must be public to be constructed by the containerless world of {m_analysis.AssemblyName}.");
 
-            m_path.Add(injection);
             var node = new WorldNode(NodeKind.Instance, ReserveLocal(LocalName(injection)), injection.TypeFullName, injection);
             var creation = injection.Lambda is { } lambda ? LambdaCreation(injection, lambda, node, arguments) : ConstructorCreation(injection, node, arguments);
             node.Creation = _ => creation();
@@ -157,6 +158,67 @@ namespace FactoryGenerator.Containerless
                 m_shared[injection] = node;
             return node;
         }
+
+        /// <summary>Records that <paramref name="key"/> is being built, reporting a cycle if it already is.</summary>
+        private void EnterPath(object key, string name)
+        {
+            var cycleStart = m_path.FindIndex(item => item.Key.Equals(key));
+            if (cycleStart >= 0)
+            {
+                var cycle = m_path.Skip(cycleStart).Select(item => item.Name).Append(name);
+                throw new GeneratorDiagnosticException(CyclicDependency, $"Cyclic dependency detected: {string.Join(" -> ", cycle)}.");
+            }
+
+            m_path.Add((key, name));
+        }
+
+        /// <summary>
+        /// The world's one instance of a generated map. Every mapped service is resolved through a <c>Func</c> of its own,
+        /// so each lookup resolves it anew, like a requested <c>Func&lt;T&gt;</c>. A service whose implementations are all
+        /// key-gated is only mapped while one of its keys is set or it is overridden; otherwise its lookup returns null.
+        /// </summary>
+        private Func<string> RequestMap(MapData map, List<(WorldNode Node, Condition When)> dependencies)
+        {
+            if (!m_maps.TryGetValue(map.ServiceTypeFullName, out var node))
+            {
+                EnterPath(map.ServiceTypeFullName, map.ServiceTypeFullName);
+                node = new WorldNode(NodeKind.Map, ReserveLocal("_" + LowerFirst(WithoutInterfacePrefix(ShortName(map.ResultTypeFullName))) + "Map"), map.ServiceTypeFullName);
+                var className = "Map" + Maps.Count;
+                var entries = new List<MapEntry>();
+                var factories = new List<Func<string>>();
+                Maps.Add((map, className, entries));
+                foreach (var entry in map.Entries)
+                {
+                    if (!m_analysis.InterfaceInjectors.TryGetValue(entry.ServiceTypeFullName, out var possibilities))
+                        continue;
+
+                    var when = possibilities.Any(possibility => possibility.BooleanKey is null)
+                        ? Condition.True
+                        : possibilities.Select(possibility => possibility.BooleanKey!)
+                                       .Distinct()
+                                       .Aggregate(Condition.Atom(OverrideAtomPrefix + entry.ServiceTypeFullName, true),
+                                                  (condition, key) => condition.Or(Condition.Atom(KeyAtomPrefix + key, true)));
+                    var factory = DeferredArgument(NodeKind.Func, entry.ServiceTypeFullName, node, when: when);
+                    entries.Add(entry);
+                    factories.Add(factory);
+                }
+
+                node.Creation = _ => $"new {className}({string.Join(", ", factories.Select(factory => factory()))})";
+                m_path.RemoveAt(m_path.Count - 1);
+
+                Nodes.Add(node);
+                m_maps[map.ServiceTypeFullName] = node;
+            }
+
+            dependencies.Add((node, Condition.True));
+            return () => node.Reference;
+        }
+
+        /// <summary>Resolves a service, or the world's instance of a generated map.</summary>
+        private Func<string> RequestValue(string serviceFullName, List<(WorldNode Node, Condition When)> dependencies, FuncArguments? arguments = null) =>
+            arguments is null && m_generatedMaps.TryGetValue(serviceFullName, out var map)
+                ? RequestMap(map, dependencies)
+                : RequestService(serviceFullName, dependencies, arguments: arguments);
 
         private Func<string> ConstructorCreation(InjectionData injection, WorldNode node, FuncArguments? funcArguments)
         {
@@ -246,7 +308,7 @@ namespace FactoryGenerator.Containerless
                 {
                     value = parameter.IsCollection && parameter.CollectionElementFullName is not null
                         ? CollectionArgument(parameter, node, requester)
-                        : External(parameter);
+                        : External(parameter, requester);
                 }
                 else if (parameter.HasExplicitDefault || parameter.IsParams)
                 {
@@ -268,6 +330,9 @@ namespace FactoryGenerator.Containerless
         private Func<string> Dependency(ParameterData parameter, WorldNode consumer)
         {
             var type = parameter.LookupTypeName;
+            if (m_analysis.InterfaceInjectors.ContainsKey(type))
+                return RequestValue(type, consumer.Dependencies);
+
             if (TryUnwrapParameterizedFunc(type) is { } parameterized)
                 return DeferredArgument(NodeKind.Func, parameterized.Service, consumer, parameterized.Arguments);
             if (TryUnwrapGeneric(type, FuncPrefix) is { } funcService)
@@ -275,18 +340,15 @@ namespace FactoryGenerator.Containerless
             if (TryUnwrapGeneric(type, LazyPrefix) is { } lazyService)
                 return DeferredArgument(NodeKind.Lazy, lazyService, consumer);
 
-            if (!m_analysis.InterfaceInjectors.ContainsKey(type))
-                throw new GeneratorDiagnosticException(ContainerlessDiagnostics.UnsupportedDependency,
-                    $"{parameter.TypeFullName} {parameter.Name} is a generic service map, which the containerless generator does not support yet.");
-
-            return RequestService(type, consumer.Dependencies);
+            return RequestValue(type, consumer.Dependencies);
         }
 
         /// <summary>
         /// A <c>Func&lt;T&gt;</c> or <c>Lazy&lt;T&gt;</c> of its own for the consumer, whose factory resolves <c>T</c>. A
         /// <c>Func</c> with arguments passes them to the parameters of the same types of <c>T</c>'s implementation.
+        /// <paramref name="when"/> is when the consumer uses it.
         /// </summary>
-        private Func<string> DeferredArgument(NodeKind kind, string serviceFullName, WorldNode consumer, IReadOnlyList<string>? argumentTypes = null)
+        private Func<string> DeferredArgument(NodeKind kind, string serviceFullName, WorldNode consumer, IReadOnlyList<string>? argumentTypes = null, Condition? when = null)
         {
             var typeArguments = argumentTypes is null ? serviceFullName : string.Join(", ", argumentTypes.Append(serviceFullName));
             var wrapper = kind == NodeKind.Func ? $"global::System.Func<{typeArguments}>" : $"global::System.Lazy<{serviceFullName}>";
@@ -295,14 +357,17 @@ namespace FactoryGenerator.Containerless
             var funcArguments = argumentTypes is null
                 ? null
                 : new FuncArguments($"Func<{typeArguments}>", argumentTypes.Select(type => (type, ReserveLocal("_" + LowerFirst(WithoutInterfacePrefix(ShortName(type))) + "Argument"))).ToList());
-            var value = RequestService(serviceFullName, node.DeferredDependencies, arguments: funcArguments);
+            var value = RequestValue(serviceFullName, node.DeferredDependencies, funcArguments);
             var parameters = funcArguments is null ? "()" : $"({string.Join(", ", funcArguments.Identifiers)})";
             node.Creation = indent =>
             {
                 var body = RenderStatements(node.DeferredRegion!, indent + "    ");
+                var result = when is not null && !when.IsTrue
+                    ? $"{RenderCondition(when)} ? {value()} : null!"
+                    : value();
                 return body.Count == 0
-                    ? $"new {wrapper}({parameters} => {value()})"
-                    : $"new {wrapper}({parameters} =>\r\n{indent}{{\r\n{string.Join("\r\n", body)}\r\n{indent}    return {value()};\r\n{indent}}})";
+                    ? $"new {wrapper}({parameters} => {result})"
+                    : $"new {wrapper}({parameters} =>\r\n{indent}{{\r\n{string.Join("\r\n", body)}\r\n{indent}    return {result};\r\n{indent}}})";
             };
 
             Nodes.Add(node);
@@ -310,11 +375,18 @@ namespace FactoryGenerator.Containerless
             return () => node.Reference;
         }
 
-        private Func<string> External(ParameterData parameter)
+        private Func<string> External(ParameterData parameter, InjectionData requester)
         {
             if (parameter.LookupTypeName == "FactoryGenerator.IContainer")
                 throw new GeneratorDiagnosticException(ContainerlessDiagnostics.UnsupportedDependency,
                     $"{parameter.TypeFullName} {parameter.Name} requests the container itself, which does not exist in a containerless world.");
+
+            var requested = TryUnwrapParameterizedFunc(parameter.LookupTypeName)?.Service
+                            ?? TryUnwrapGeneric(parameter.LookupTypeName, FuncPrefix)
+                            ?? TryUnwrapGeneric(parameter.LookupTypeName, LazyPrefix)
+                            ?? parameter.LookupTypeName;
+            if (m_ambiguousMaps.TryGetValue(requested, out var ambiguous))
+                throw AmbiguousMapException(ambiguous, requester.TypeFullName);
 
             if (m_seenExternals.Add((parameter.TypeFullName, parameter.Name)))
                 m_externals.Add(parameter);

@@ -57,8 +57,7 @@ namespace FactoryGenerator
                 if (!ambiguous.TryGetValue(serviceType, out var map))
                     continue;
 
-                throw new GeneratorDiagnosticException(AmbiguousMap,
-                    $"Cannot infer which generic service family should provide {map.ServiceTypeFullName} for {injection.TypeFullName}. Matching families: {string.Join(", ", map.AmbiguousFamilies)}. Add an explicit [Inject] implementation of {map.ServiceTypeFullName} to resolve the ambiguity.");
+                throw AmbiguousMapException(map, injection.TypeFullName);
             }
         }
 
@@ -134,48 +133,6 @@ public partial class {ClassName}
                                                             .Distinct()
                                                             .Select(booleanExpression));
             return $"({condition}) ? {resolve} : null";
-        }
-
-        /// <summary>
-        /// The <c>IMap</c> members shared by the container and static-extension maps. <paramref name="resolveEntry"/>
-        /// returns an expression for an entry's service, or null if that service cannot be resolved here.
-        /// <paramref name="chainContainer"/> is an <c>IContainer?</c> expression whose chain is consulted on a miss.
-        /// </summary>
-        private static string RenderMapMembers(MapData map, Func<MapEntry, string?> resolveEntry, string chainContainer)
-        {
-            var resolvers = map.Entries
-                               .Select(entry => (Entry: entry, Expression: resolveEntry(entry)))
-                               .Where(resolver => resolver.Expression is not null)
-                               .ToList();
-            var valueLookup = resolvers.Count == 0
-                ? string.Empty
-                : "\n            var keyType = key.GetType();"
-                  + string.Concat(resolvers.Select(resolver => $"\n            if (keyType == typeof({resolver.Entry.KeyTypeFullName})) return Resolve_{resolver.Entry.KeyMemberName}();"));
-            var typeLookup = string.Concat(resolvers.Select(resolver =>
-                $"\n            if (typeof(T) == typeof({resolver.Entry.KeyTypeFullName})) return Resolve_{resolver.Entry.KeyMemberName}();"));
-            var resolveMethods = string.Concat(resolvers.Select(resolver =>
-                $"\n\n        private {map.ResultTypeFullName}? Resolve_{resolver.Entry.KeyMemberName}() => {resolver.Expression};"));
-
-            var mapType = map.ServiceTypeFullName;
-            var keyTypeName = map.KeyTypeFullName;
-            var resultTypeName = map.ResultTypeFullName;
-            // The generic members are explicit implementations: they inherit `where T : TKey` from IMap, which cannot be
-            // restated when TKey is object, a value type or a sealed type.
-            return $@"        public {resultTypeName} Get({keyTypeName} key) => GetOrDefault(key) ?? throw global::FactoryGenerator.MapChain.MissingMapping(typeof({mapType}), key.GetType());
-
-        public {resultTypeName}? GetOrDefault({keyTypeName} key)
-        {{
-            if ((object?)key is null)
-                throw new global::System.ArgumentNullException(nameof(key));{valueLookup}
-            return ({chainContainer}) is {{ }} chain ? global::FactoryGenerator.MapChain.GetOrDefault<{keyTypeName}, {resultTypeName}>(chain, key) : null;
-        }}
-
-        {resultTypeName} {mapType}.Get<T>() => (({mapType})this).GetOrDefault<T>() ?? throw global::FactoryGenerator.MapChain.MissingMapping(typeof({mapType}), typeof(T));
-
-        {resultTypeName}? {mapType}.GetOrDefault<T>()
-        {{{typeLookup}
-            return ({chainContainer}) is {{ }} chain ? global::FactoryGenerator.MapChain.GetOrDefault<{keyTypeName}, {resultTypeName}, T>(chain) : null;
-        }}{resolveMethods}";
         }
     }
 }

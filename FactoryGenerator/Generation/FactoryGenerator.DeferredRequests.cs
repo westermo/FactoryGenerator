@@ -21,11 +21,6 @@ namespace FactoryGenerator
             {
                 m_analysis = analysis;
                 Available = WithDeferredRequests(analysis);
-                foreach (var map in analysis.GeneratedMaps)
-                {
-                    Available.Add(FuncPrefix + map.ServiceTypeFullName + ">");
-                    Available.Add(LazyPrefix + map.ServiceTypeFullName + ">");
-                }
                 foreach (var name in new[]
                          {
                              "Base", "Inheritor", "GetRoot", "AddChainCollection", "Dispose", "Resolve", "TryResolve",

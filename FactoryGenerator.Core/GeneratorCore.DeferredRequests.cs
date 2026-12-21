@@ -62,13 +62,13 @@ namespace FactoryGenerator
 
         /// <summary>
         /// The services available for injection, plus every deferred request of them: <c>Func&lt;T&gt;</c> and
-        /// <c>Lazy&lt;T&gt;</c> of each service, and every <c>Func&lt;TArg..., T&gt;</c> of a service that an injection
-        /// requests (these cannot be listed up front).
+        /// <c>Lazy&lt;T&gt;</c> of each service and generated map, and every <c>Func&lt;TArg..., T&gt;</c> of a service
+        /// that an injection requests (these cannot be listed up front).
         /// </summary>
         internal static HashSet<string> WithDeferredRequests(InjectionAnalysis analysis)
         {
             var available = new HashSet<string>(analysis.AvailableInterfaceFullNames, StringComparer.Ordinal);
-            foreach (var service in analysis.InterfaceInjectors.Keys)
+            foreach (var service in analysis.InterfaceInjectors.Keys.Concat(analysis.GeneratedMaps.Select(map => map.ServiceTypeFullName)))
             {
                 available.Add(FuncPrefix + service + ">");
                 available.Add(LazyPrefix + service + ">");

@@ -15,7 +15,10 @@ namespace FactoryGenerator.Containerless
         Func,
 
         /// <summary>A <c>Lazy&lt;T&gt;</c> that builds <c>T</c> on first use; the world owns what it builds.</summary>
-        Lazy
+        Lazy,
+
+        /// <summary>A generated <c>IMap&lt;TKey, TResult&gt;</c>, shared by the world, holding a <c>Func</c> per mapped service.</summary>
+        Map
     }
 
     /// <summary>
@@ -63,8 +66,11 @@ namespace FactoryGenerator.Containerless
         /// <summary>The implementation an <see cref="NodeKind.Instance"/> node constructs.</summary>
         public InjectionData? Injection { get; }
 
-        /// <summary>Shared by every consumer: a singleton, or scoped, which is the same once the world is resolved once.</summary>
-        public bool IsShared => Injection is { Singleton: true } or { Scoped: true };
+        /// <summary>
+        /// Shared by every consumer: a singleton, or scoped, which is the same once the world is resolved once,
+        /// or a map.
+        /// </summary>
+        public bool IsShared => Kind == NodeKind.Map || Injection is { Singleton: true } or { Scoped: true };
 
         public bool IsDisposable => Injection is { Disposable: true } or { AsyncDisposable: true };
 
@@ -80,10 +86,10 @@ namespace FactoryGenerator.Containerless
         /// <summary>The region this node is constructed in.</summary>
         public Region? Region { get; set; }
 
-        /// <summary>A singleton only reachable through deferred requests, built in a <c>Lazy</c> of its own.</summary>
-        public bool IsLazySingleton => Kind == NodeKind.Instance && Region?.Owner == this;
+        /// <summary>A shared node (singleton or map) only reachable through deferred requests, built in a <c>Lazy</c> of its own.</summary>
+        public bool IsLazySingleton => Kind is NodeKind.Instance or NodeKind.Map && Region?.Owner == this;
 
-        /// <summary>Used from another region, which may run at any time, so it must always be constructed.</summary>
+        /// <summary>Used from another region, so a shared node is initialized lazily and its needs are propagated across regions.</summary>
         public bool IsUsedAcrossRegions { get; set; }
 
         /// <summary>
