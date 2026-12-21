@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856685945,
+  "lastUpdate": 1797860807138,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2664,6 +2664,90 @@ window.BENCHMARK_DATA = {
             "value": 10.008012804247084,
             "unit": "ns",
             "range": "± 0.28796641061351713"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fb0cc36ee07a49fa33cf3ea51af605c36e2b34f1",
+          "message": "Support IMap<TKey, TResult> in containerless worlds (#41)\n\n* Support IMap<TKey, TResult> in containerless worlds\n\nA containerless world now shares one generated map per IMap service. Each\nlookup resolves the mapped service like a Func<T> call: transient\nimplementations are constructed anew, singletons are the world's instance,\nand all-gated services map to null unless a key is set or they are\noverridden. Ambiguous maps report FG005 and cycles through a map FG003.\n\nThe IMap member rendering and Func/Lazy map availability move into\nFactoryGenerator.Core so both generators share them.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix containerless map edge cases\n\nFully qualify generated map types and use safe unique map and resolver names. Preserve override and key conditions for shared services used across deferred regions, and evaluate map availability on each lookup. Add regressions for naming, overrides, singleton ownership, transient disposal, Func<IMap>, and feature-switch changes.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix containerless map review findings\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix containerless map review edge cases\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-21T14:39:07+01:00",
+          "tree_id": "a48fb098df5d1524a79da5ca67cf71bfa4718bc5",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/fb0cc36ee07a49fa33cf3ea51af605c36e2b34f1"
+        },
+        "date": 1797860806173,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 86.8431869660105,
+            "unit": "ns",
+            "range": "± 1.024050453968303"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 5.1688009609778724,
+            "unit": "ns",
+            "range": "± 0.04801824753934041"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 5.647856556943485,
+            "unit": "ns",
+            "range": "± 0.041869627743366854"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 8.73204396367073,
+            "unit": "ns",
+            "range": "± 0.19114502632448963"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 8.431173708822046,
+            "unit": "ns",
+            "range": "± 0.03001090576618567"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 4755.587918599446,
+            "unit": "ns",
+            "range": "± 45.75561654483806"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 5105.436383383615,
+            "unit": "ns",
+            "range": "± 15.355694801313497"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 5470.5046112060545,
+            "unit": "ns",
+            "range": "± 65.07910373779049"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 14.069444126807726,
+            "unit": "ns",
+            "range": "± 0.04288222576643637"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 11.549243482095855,
+            "unit": "ns",
+            "range": "± 0.05063351847840136"
           }
         ]
       }
