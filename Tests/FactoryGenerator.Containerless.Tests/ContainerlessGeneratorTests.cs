@@ -792,6 +792,113 @@ public class ContainerlessGeneratorTests
     }
 
     [Test]
+    public void GenericServiceMapsAreSharedByTheWorldAndResolveEntriesOnEveryLookup()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public interface IApp
+            {
+                string Run();
+            }
+
+            public interface IKey;
+            public interface IHandler
+            {
+                string Name { get; }
+            }
+
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Alpha : IKey;
+            public sealed class Beta : IKey;
+            public sealed class Gamma : IKey;
+            public sealed class Unmapped : IKey;
+
+            [Inject]
+            public sealed class AlphaHandler : IHandler<Alpha>
+            {
+                public string Name => "alpha";
+            }
+
+            [Inject, Singleton]
+            public sealed class BetaHandler : IHandler<Beta>
+            {
+                public string Name => "beta";
+            }
+
+            [Inject, Boolean("UseGamma")]
+            public sealed class GammaHandler : IHandler<Gamma>
+            {
+                public string Name => "gamma";
+            }
+
+            public sealed class FakeAlpha : IHandler<Alpha>
+            {
+                public string Name => "fake";
+            }
+
+            public interface IRouter
+            {
+                IMap<IKey, IHandler> Map { get; }
+                IHandler<Beta> Beta { get; }
+            }
+
+            [Inject]
+            public sealed class Router(IMap<IKey, IHandler> map, IHandler<Beta> beta) : IRouter
+            {
+                public IMap<IKey, IHandler> Map => map;
+                public IHandler<Beta> Beta => beta;
+            }
+
+            [Inject]
+            public sealed class App(IRouter router, IMap<IKey, IHandler> map, Lazy<IMap<IKey, object>> objects) : IApp
+            {
+                public string Run() => string.Join("|",
+                    ReferenceEquals(router.Map, map),
+                    ReferenceEquals(map.Get(new Alpha()), map.Get<Alpha>()),
+                    ReferenceEquals(map.Get(new Beta()), map.Get<Beta>()) && ReferenceEquals(map.Get<Beta>(), router.Beta),
+                    map.Get<Alpha>().Name,
+                    map.GetOrDefault(new Gamma())?.Name ?? "null",
+                    map.GetOrDefault<Unmapped>()?.Name ?? "null",
+                    Throws(() => map.Get(new Unmapped())),
+                    Throws(() => map.Get<Gamma>()),
+                    ((IHandler)objects.Value.Get(new Beta())).Name);
+
+                private static string Throws(Func<IHandler> lookup)
+                {
+                    try
+                    {
+                        return lookup().Name;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return "throws";
+                    }
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run(bool useGamma, bool overrideAlpha)
+                {
+                    using var root = IApp.Resolve(useGamma, overrideAlpha ? new() { Handler_Alpha = new FakeAlpha() } : null);
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe(false, false).ShouldBe("True|False|True|alpha|null|null|throws|throws|beta");
+        assembly.Probe(true, false).ShouldBe("True|False|True|alpha|gamma|null|throws|gamma|beta");
+        assembly.Probe(false, true).ShouldBe("True|True|True|fake|null|null|throws|throws|beta");
+    }
+
+    [Test]
     [Arguments("CycleThroughServices")]
     [Arguments("CycleThroughCollection")]
     [Arguments("EntryPointIsAStruct")]
@@ -801,6 +908,8 @@ public class ContainerlessGeneratorTests
     [Arguments("UnusedFuncArgument")]
     [Arguments("UnusedFuncArgumentInKeyedImplementation")]
     [Arguments("FuncArgumentsForSingleton")]
+    [Arguments("AmbiguousMap")]
+    [Arguments("CycleThroughMap")]
     public void InvalidWorldsAreReportedAtCompileTime(string scenario)
     {
         var (body, expected) = scenario switch
@@ -869,6 +978,29 @@ public class ContainerlessGeneratorTests
                 [Inject, Singleton] public sealed class Widget(string name) : IWidget;
                 [Inject] public sealed class App(System.Func<string, IWidget> widgets) : IApp;
                 """, "FG010"),
+            "AmbiguousMap" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IKey;
+                public interface IBase;
+                public interface IFirst<T> : IBase where T : IKey;
+                public interface ISecond<T> : IBase where T : IKey;
+                public sealed class Alpha : IKey;
+                [Inject] public sealed class First : IFirst<Alpha>;
+                [Inject] public sealed class Second : ISecond<Alpha>;
+                [Inject] public sealed class App(FactoryGenerator.IMap<IKey, IBase> map) : IApp;
+                """, "FG005"),
+            "CycleThroughMap" => ("""
+                [assembly: EntryPoint<Sample.IApp>]
+                namespace Sample;
+                public interface IApp;
+                public interface IKey;
+                public interface IHandler<T> where T : IKey;
+                public sealed class Alpha : IKey;
+                [Inject] public sealed class AlphaHandler(FactoryGenerator.IMap<IKey, object> map) : IHandler<Alpha>;
+                [Inject] public sealed class App(FactoryGenerator.IMap<IKey, object> map) : IApp;
+                """, "FG003"),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario))
         };
 

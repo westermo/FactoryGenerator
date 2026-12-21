@@ -323,6 +323,8 @@ public sealed class Router(IMap<IDevice, IHandler> handlers)
   constructor or method needs it.
 - Generation is dependency-driven: an injected constructor or method must request the
   map.
+- Maps also work in [containerless worlds](#containerless-worlds), where one map is
+  shared by the world and resolves its mapped services on every lookup.
 
 ### ASP.NET Core Integration
 For web applications, you can integrate FactoryGenerator with the standard `IServiceProvider`.
@@ -401,7 +403,8 @@ In a world resolved once:
 - **Collections:** `IEnumerable<T>`, `T[]`, `List<T>`, `ImmutableArray<T>` and `ReadOnlySpan<T>` are fixed arrays of every implementation. An implementation that consumes the collection of its own service (a composite) is left out of it.
 - **Deferral:** construction is eager. Request `Func<T>` to construct a new `T` on every call, owned by the caller, or `Lazy<T>` to construct it once on first use, owned by the world. A singleton only used through deferred requests is itself constructed lazily.
 - **Func arguments:** request `Func<TArg1, ..., T>` to pass values the world cannot (or should not) supply on every call, e.g. `Func<string, IGreeter>` for `Greeter(string name, IClock clock)`. Each argument goes to the parameter of its type of `T`'s implementation (arguments of the same type fill those parameters in declaration order), shadowing any service of that type; everything else is resolved as usual. Every implementation `T` can select must use every argument and must not be a `[Singleton]`/`[Scoped]`, else error `FG010` is reported. Arguments are not passed on to the implementation's own dependencies.
-- **Closed world:** cycles, missing implementations of the entry point, inaccessible implementations and container-only dependencies (`IContainer`, `IMap<TKey, TResult>`) are compile-time errors. Deferral does not break cycles.
+- **Maps:** an [`IMap<TKey, TResult>`](#generic-service-maps) is one instance shared by the whole world. Every lookup resolves the mapped service like a `Func<T>` call: a `[Singleton]`/`[Scoped]` implementation is the world's single instance, and any other implementation is constructed anew on each lookup, owned by the caller. Overrides and runtime keys apply to the mapped services; a service whose implementations are all key-gated maps to `null` while none of its keys are set and it is not overridden. There is no chain to fall back to, so keys the world cannot map return `null` from `GetOrDefault` and throw from `Get`.
+- **Closed world:** cycles (including through a map), missing implementations of the entry point, inaccessible implementations, ambiguous maps (`FG005`) and the container itself (`IContainer`) are compile-time errors. Deferral does not break cycles.
 
 ### Plugin / AOT Container Loading
 FactoryGenerator supports a plugin architecture where multiple assemblies each generate their own container, and these containers are chained together at runtime.

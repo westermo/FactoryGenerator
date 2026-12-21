@@ -199,8 +199,37 @@ namespace FactoryGenerator.Containerless
             public static {entry.RootName} Resolve({string.Join(", ", parameters)}) => {entry.RootName}.Resolve({string.Join(", ", arguments)});
         }}
     }}
-{(entry.Namespace is null ? string.Empty : "}\r\n")}");
+");
+            foreach (var (map, className, entries) in world.Maps)
+                builder.Append(RenderMap(map, className, entries, toolName, version));
+
+            builder.Append(entry.Namespace is null ? string.Empty : "}\r\n");
             return builder.ToString();
+        }
+
+        /// <summary>
+        /// A map holding a <c>Func</c> per mapped service, null while the service is not available. It is file-local, so
+        /// its name cannot clash with the root's members or other types.
+        /// </summary>
+        private static string RenderMap(MapData map, string className, List<MapEntry> entries, string toolName, string version)
+        {
+            var factories = entries.Select((mapEntry, i) => (Entry: mapEntry, Type: $"global::System.Func<{mapEntry.ServiceTypeFullName}>?", Field: "m_entry" + i, Parameter: "entry" + i)).ToList();
+            var members = GeneratorCore.RenderMapMembers(
+                map,
+                mapEntry => factories.FirstOrDefault(factory => factory.Entry.Equals(mapEntry)) is { Field: { } field } ? field + "?.Invoke()" : null,
+                chainContainer: null);
+            return $@"
+    [global::System.CodeDom.Compiler.GeneratedCode(""{toolName}"", ""{version}"")]
+    file sealed class {className} : {map.ServiceTypeFullName}
+    {{
+{string.Concat(factories.Select(factory => $"        private readonly {factory.Type} {factory.Field};\r\n"))}
+        public {className}({string.Join(", ", factories.Select(factory => $"{factory.Type} {factory.Parameter}"))})
+        {{
+{string.Concat(factories.Select(factory => $"            {factory.Field} = {factory.Parameter};\r\n"))}        }}
+
+{members}
+    }}
+";
         }
     }
 }
