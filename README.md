@@ -362,7 +362,7 @@ If a request-scoped FactoryGenerator service only implements `IAsyncDisposable`,
 
 ### Containerless Worlds
 
-**FactoryGenerator.Containerless** takes the opposite approach to a container: the application is a closed world, resolved exactly once at startup. Declare the interface your application is resolved as, and the generator writes the code that builds everything behind it, in dependency order, with no dictionaries, no lookups and no runtime registration:
+**FactoryGenerator.Containerless** takes the opposite approach to a container: the application is a closed world, resolved exactly once at startup. Declare the interface or class your application is resolved as, and the generator writes the code that builds everything behind it, in dependency order, with no dictionaries, no lookups and no runtime registration:
 
 ```csharp
 using FactoryGenerator.Attributes;
@@ -375,6 +375,23 @@ app.Run();
 ```
 
 `IApplication.Resolve(...)` builds the world and returns a root that implements `IApplication` by forwarding to the resolved instance (also available as `.Value`), so it can be used and passed around as the interface itself. Disposing the root disposes everything the world constructed, in reverse construction order. It requires C# 14.
+
+The entry point can also be a class, such as an application class that has to derive from a UI framework's base class. A class cannot be implemented by forwarding, so its root holds the resolved instance as `.Value` instead and converts to the class implicitly; keep the root to dispose the world:
+
+```csharp
+using System;
+using FactoryGenerator.Attributes;
+
+[assembly: EntryPoint<App>]
+
+using var root = App.Resolve();
+App app = root; // the same instance as root.Value
+
+[Inject]
+public sealed class App(Func<MainWindow> mainWindow) : Application { /* ... */ }
+```
+
+The class must be injected as itself: a class is injected as itself when it declares no interfaces of its own, or when it is marked `[Self]`. A base class can be the entry point when an implementation is injected `[As<TBase>]`.
 
 In a world resolved once:
 
