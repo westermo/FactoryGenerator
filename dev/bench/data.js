@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797853625904,
+  "lastUpdate": 1797856684212,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2580,6 +2580,90 @@ window.BENCHMARK_DATA = {
             "value": 17.734577142766543,
             "unit": "ns",
             "range": "± 0.05289972247613791"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "348f60842acbab1e598dcf83841fa00b36a5a7bc",
+          "message": "Allow classes as containerless entry points (#42)\n\n* Allow classes as containerless entry points\n\nA class can't be implemented by a forwarding root, so its root holds the\nresolved instance as Value and converts to it implicitly instead of\nderiving from it. Structs, enums, delegates and object are still FG006.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Clarify class entry point review feedback\n\nExplain why object is excluded from class entry points and correct the README sample's top-level statement ordering.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-21T13:30:19+01:00",
+          "tree_id": "ca4699abd9d049019e477798552abd1c9ef6d725",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/348f60842acbab1e598dcf83841fa00b36a5a7bc"
+        },
+        "date": 1797856683459,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 60.95806395212809,
+            "unit": "ns",
+            "range": "± 1.0973881147443942"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 4.7474370241165165,
+            "unit": "ns",
+            "range": "± 0.0985129455334934"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 6.707215544457237,
+            "unit": "ns",
+            "range": "± 0.2627536528805607"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 7.538288999510848,
+            "unit": "ns",
+            "range": "± 0.24061130988082094"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 8.664992197201801,
+            "unit": "ns",
+            "range": "± 0.052338384904959165"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 3439.104641119639,
+            "unit": "ns",
+            "range": "± 95.35615945502784"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 3862.8393395996095,
+            "unit": "ns",
+            "range": "± 200.5213069807672"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 4075.678828125,
+            "unit": "ns",
+            "range": "± 227.27607117645684"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 13.199792880278368,
+            "unit": "ns",
+            "range": "± 0.17340177237113694"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 10.008012804247084,
+            "unit": "ns",
+            "range": "± 0.28796641061351713"
           }
         ]
       }
