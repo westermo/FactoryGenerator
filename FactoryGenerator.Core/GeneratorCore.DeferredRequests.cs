@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using Microsoft.CodeAnalysis;
 
 namespace FactoryGenerator
 {
@@ -14,6 +15,16 @@ namespace FactoryGenerator
     {
         internal const string FuncPrefix = "System.Func<";
         internal const string LazyPrefix = "System.Lazy<";
+
+        /// <summary>The service requested by a closed Func/Lazy type, or null when <paramref name="type"/> is not deferred.</summary>
+        internal static ITypeSymbol? DeferredServiceType(ITypeSymbol type)
+        {
+            if (type is not INamedTypeSymbol named || named.TypeArguments.Length == 0
+                || named.ContainingNamespace?.ToDisplayString() != "System")
+                return null;
+
+            return named.Name == "Func" || named.Name == "Lazy" ? named.TypeArguments[named.TypeArguments.Length - 1] : null;
+        }
 
         /// <summary>
         /// The services available for injection, plus every deferred request of them: <c>Func&lt;T&gt;</c> and
@@ -97,7 +108,7 @@ namespace FactoryGenerator
             public string Func { get; }
 
             public IReadOnlyList<(string Type, string Identifier)> Arguments => m_arguments;
-            public IEnumerable<string> Types => m_arguments.Select(argument => LookupType(argument.Type));
+            public IEnumerable<string> Types => m_arguments.Select(argument => argument.Type);
             public IEnumerable<string> Identifiers => m_arguments.Select(argument => argument.Identifier);
 
             /// <summary>An implementation shared by its consumers cannot be given arguments per call.</summary>
@@ -112,29 +123,49 @@ namespace FactoryGenerator
             /// Binds every argument to a parameter of its type: arguments of the same type fill the parameters of that
             /// type in declaration order. An implementation that leaves an argument unused is an error.
             /// </summary>
-            public Dictionary<ParameterData, string> Bind(ImmutableArray<ParameterData> parameters, InjectionData implementation)
+            public bool TryBind(ImmutableArray<ParameterData> parameters, out Dictionary<ParameterData, string> bound)
             {
-                var remaining = m_arguments.GroupBy(argument => LookupType(argument.Type), StringComparer.Ordinal)
+                var remaining = m_arguments.GroupBy(argument => argument.Type, StringComparer.Ordinal)
                                            .ToDictionary(group => group.Key, group => new Queue<string>(group.Select(argument => argument.Identifier)), StringComparer.Ordinal);
-                var bound = new Dictionary<ParameterData, string>();
+                bound = new Dictionary<ParameterData, string>();
                 foreach (var parameter in parameters)
                 {
-                    if (remaining.TryGetValue(parameter.LookupTypeName, out var identifiers) && identifiers.Count > 0)
-                        bound[parameter] = identifiers.Dequeue();
+                    var argument = remaining.FirstOrDefault(pair => pair.Value.Count > 0
+                                                                     && Matches(pair.Key, parameter));
+                    if (argument.Value is not null)
+                        bound[parameter] = argument.Value.Dequeue();
                 }
 
-                var unused = remaining.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key).ToList();
-                if (unused.Count > 0)
+                return remaining.All(pair => pair.Value.Count == 0);
+            }
+
+            public Dictionary<ParameterData, string> Bind(ImmutableArray<ParameterData> parameters, InjectionData implementation)
+            {
+                if (!TryBind(parameters, out var bound))
+                {
+                    var unused = m_arguments.Where(argument => !bound.Values.Contains(argument.Identifier))
+                                             .Select(argument => argument.Type)
+                                             .Distinct(StringComparer.Ordinal)
+                                             .ToList();
+                    if (unused.Count == 0)
+                        unused.AddRange(m_arguments.Select(argument => argument.Type).Distinct(StringComparer.Ordinal));
                     throw new GeneratorDiagnosticException(InvalidFuncArguments,
-                        $"{Func} cannot construct {implementation.TypeFullName}: it takes no parameter for the argument(s) of type {string.Join(", ", unused)}.");
+                        $"{Func} cannot construct {implementation.TypeFullName}: it takes no compatible parameter for the argument(s) of type {string.Join(", ", unused)}.");
+                }
+
                 return bound;
             }
 
-            /// <summary>The services available to an implementation, plus the arguments supplied for it.</summary>
-            public HashSet<string> Extend(HashSet<string> available) =>
-                new(available.Concat(Types), StringComparer.Ordinal);
+            private static bool Matches(string argumentType, ParameterData parameter)
+            {
+                if (argumentType == parameter.TypeFullName)
+                    return true;
+                return !argumentType.EndsWith("?", StringComparison.Ordinal)
+                       && parameter.IsNullable
+                       && !parameter.IsNullableValueType
+                       && argumentType == parameter.LookupTypeName;
+            }
 
-            private static string LookupType(string type) => type.TrimEnd('?');
         }
     }
 }

@@ -33,6 +33,16 @@ namespace FactoryGenerator
                 foreach (var parameter in GetInjectedParameters(injection.Symbol))
                 {
                     // An explicitly registered map takes precedence over a generated one.
+                    if (DeferredServiceType(parameter.Type) is { } deferredType)
+                    {
+                        if (deferredType is INamedTypeSymbol deferredMap
+                            && SymbolEqualityComparer.Default.Equals(deferredMap.OriginalDefinition, mapDefinition)
+                            && !ContainsTypeParameter(deferredMap)
+                            && !services.Contains(deferredMap))
+                            requests.Add((INamedTypeSymbol)deferredMap.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+                        continue;
+                    }
+
                     if (parameter.Type is INamedTypeSymbol type
                         && SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, mapDefinition)
                         && !ContainsTypeParameter(type)

@@ -53,7 +53,7 @@ namespace FactoryGenerator
         /// <param name="funcArguments">The arguments of a <c>Func&lt;TArg..., T&gt;</c> constructing the injection, bound to its parameters of their types.</param>
         private static InjectionResolution ResolveInjection(InjectionData injection, Deferrals deferrals, FuncArguments? funcArguments)
         {
-            var available = funcArguments?.Extend(deferrals.Available) ?? deferrals.Available;
+            var available = deferrals.Available;
             if (injection.Lambda is LambdaData lambda)
             {
                 if (!available.Contains(lambda.ContainingTypeFullName))
@@ -67,19 +67,68 @@ namespace FactoryGenerator
                     return new InjectionResolution($"{source}.{lambda.MemberName}", null, null);
                 }
 
-                var lambdaAnalysis = AnalyzeParameters(lambda.MethodParameters, available);
-                var lambdaBound = funcArguments?.Bind(lambda.MethodParameters, injection);
+                var lambdaBound = funcArguments is null ? null : funcArguments.Bind(lambda.MethodParameters, injection);
+                var lambdaUnbound = lambdaBound is null
+                    ? lambda.MethodParameters
+                    : ImmutableArray.CreateRange(lambda.MethodParameters.Where(parameter => !lambdaBound.ContainsKey(parameter)));
+                var lambdaAnalysis = AnalyzeParameters(lambdaUnbound, available);
                 var lambdaCreation = $"{source}.{GetLambdaMethodName(lambda)}{MakeInvocationCall(lambda.MethodParameters, lambdaAnalysis, deferrals, lambdaBound)}";
                 return new InjectionResolution(lambdaCreation, lambdaAnalysis.Missing, null);
             }
 
-            var (constructor, analysis) = GetBestConstructor(injection, available);
+            ConstructorData? constructor;
+            ParameterAnalysis analysis;
+            Dictionary<ParameterData, string>? bound;
+            if (funcArguments is null)
+            {
+                var result = GetBestConstructor(injection, available);
+                constructor = result.Constructor;
+                analysis = result.Analysis;
+                bound = null;
+            }
+            else
+            {
+                (constructor, analysis, bound) = GetBestFuncConstructor(injection, funcArguments, available);
+            }
             if (constructor is null)
                 throw new GeneratorDiagnosticException(NoConstructionMethod, $"No Construction method for {injection.TypeFullName}. Lambda was null.");
 
-            var bound = funcArguments?.Bind(constructor.Parameters, injection);
             var creation = $"new {injection.TypeFullName}{MakeInvocationCall(constructor.Parameters, analysis, deferrals, bound)}";
             return new InjectionResolution(creation, analysis.Missing, constructor.Parameters);
+        }
+
+        private static (ConstructorData? Constructor, ParameterAnalysis Analysis, Dictionary<ParameterData, string>? Bound) GetBestFuncConstructor(
+            InjectionData injection, FuncArguments funcArguments, HashSet<string> available)
+        {
+            ConstructorData? best = null;
+            var bestAnalysis = default(ParameterAnalysis);
+            Dictionary<ParameterData, string>? bestBound = null;
+
+            foreach (var constructor in injection.Constructors)
+            {
+                if (!funcArguments.TryBind(constructor.Parameters, out var bound))
+                    continue;
+
+                var unbound = ImmutableArray.CreateRange(constructor.Parameters.Where(parameter => !bound.ContainsKey(parameter)));
+                var analysis = AnalyzeParameters(unbound, available);
+                if (analysis.IsSatisfied)
+                    return (constructor, analysis, bound);
+
+                if (best is null || analysis.MissingCount < bestAnalysis.MissingCount)
+                {
+                    best = constructor;
+                    bestAnalysis = analysis;
+                    bestBound = bound;
+                }
+            }
+
+            if (best is not null)
+                return (best, bestAnalysis, bestBound);
+
+            if (injection.Constructors.Length > 0)
+                funcArguments.Bind(injection.Constructors[0].Parameters, injection);
+
+            return (null, default, null);
         }
 
         private static string MakeInvocationCall(ImmutableArray<ParameterData> parameters, ParameterAnalysis analysis, Deferrals deferrals, Dictionary<ParameterData, string>? bound)
@@ -101,7 +150,7 @@ namespace FactoryGenerator
                 {
                     argument = parameter.IsCollection
                         ? ConvertCollection(parameter, "coll_" + parameter.CollectionElementMemberName)
-                        : parameter.Name;
+                        : $"this.{parameter.Name}";
                 }
                 else if (parameter.HasExplicitDefault || parameter.IsParams)
                 {

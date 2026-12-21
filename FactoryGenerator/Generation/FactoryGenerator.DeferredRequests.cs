@@ -21,6 +21,37 @@ namespace FactoryGenerator
             {
                 m_analysis = analysis;
                 Available = WithDeferredRequests(analysis);
+                foreach (var map in analysis.GeneratedMaps)
+                {
+                    Available.Add(FuncPrefix + map.ServiceTypeFullName + ">");
+                    Available.Add(LazyPrefix + map.ServiceTypeFullName + ">");
+                }
+                foreach (var name in new[]
+                         {
+                             "Base", "Inheritor", "GetRoot", "AddChainCollection", "Dispose", "Resolve", "TryResolve",
+                             "TryResolveLocalCollection", "TryResolveLocalMap", "IsRegistered", "GetBoolean", "GetBooleans",
+                             "BeginLifetimeScope", "DisposeAsync", "TrackResolvedInstance", "InitializeLookup",
+                             "m_resolvedInstances", "m_localCollectionLookup", "m_lock", "m_lookup", "m_booleans",
+                             "m_singletonOwner", "singletonOwner", "baseContainer", "value"
+                         })
+                    m_memberNames.Add(name);
+                foreach (var name in analysis.InterfaceMemberNames.Values)
+                    m_memberNames.Add(name);
+                foreach (var injection in analysis.Ordered)
+                {
+                    m_memberNames.Add(injection.Name.Replace("()", string.Empty));
+                    m_memberNames.Add(injection.LazyFieldName);
+                    foreach (var parameter in injection.Constructors.SelectMany(constructor => constructor.Parameters)
+                                                                 .Concat(injection.Lambda?.MethodParameters ?? System.Collections.Immutable.ImmutableArray<ParameterData>.Empty))
+                        m_memberNames.Add(parameter.Name);
+                }
+                foreach (var map in analysis.GeneratedMaps)
+                {
+                    m_memberNames.Add(map.MemberName);
+                    m_memberNames.Add("m_" + map.MemberName);
+                    m_memberNames.Add("m_local_" + map.MemberName);
+                    m_memberNames.Add("Map_" + map.MemberName);
+                }
             }
 
             /// <summary>The services available for injection, plus every deferred request of them.</summary>
@@ -28,6 +59,10 @@ namespace FactoryGenerator
 
             /// <summary>The members generated for parameterized requests, which other identifiers must not use.</summary>
             public IEnumerable<string> MemberNames => m_memberNames;
+
+            /// <summary>The parameter identifiers used by generated Func members.</summary>
+            public IEnumerable<string> ParameterIdentifiers =>
+                m_funcs.Values.SelectMany(func => func.Arguments.Identifiers);
 
             /// <summary>External values the implementations constructed by parameterized requests need.</summary>
             public IEnumerable<ParameterData> MissingParameters =>
@@ -37,6 +72,10 @@ namespace FactoryGenerator
             public string? Argument(ParameterData parameter)
             {
                 var type = parameter.LookupTypeName;
+                var map = m_analysis.GeneratedMaps.FirstOrDefault(candidate => candidate.ServiceTypeFullName == type);
+                if (map is not null)
+                    return map.MemberName + "()";
+
                 // A service registered as a Func or Lazy itself is resolved like any other.
                 if (m_analysis.AvailableInterfaceFullNames.Contains(type))
                     return null;
@@ -47,11 +86,20 @@ namespace FactoryGenerator
                     return $"new global::System.Func<{string.Join(", ", parameterized.Arguments.Concat(new[] { parameterized.Service }))}>({func.Member})";
                 }
 
-                if (TryUnwrapGeneric(type, FuncPrefix) is { } funcService && m_analysis.InterfaceMemberNames.TryGetValue(funcService, out var funcMember))
-                    return $"new global::System.Func<{funcService}>(() => {funcMember}())";
-                if (TryUnwrapGeneric(type, LazyPrefix) is { } lazyService && m_analysis.InterfaceMemberNames.TryGetValue(lazyService, out var lazyMember))
-                    return $"new global::System.Lazy<{lazyService}>(() => {lazyMember}())";
+                if (TryUnwrapGeneric(type, FuncPrefix) is { } funcService && ServiceMember(funcService) is { } funcMember)
+                    return $"new global::System.Func<{funcService}>(() => {funcMember})";
+                if (TryUnwrapGeneric(type, LazyPrefix) is { } lazyService && ServiceMember(lazyService) is { } lazyMember)
+                    return $"new global::System.Lazy<{lazyService}>(() => {lazyMember})";
                 return null;
+            }
+
+            private string? ServiceMember(string serviceType)
+            {
+                if (m_analysis.InterfaceMemberNames.TryGetValue(serviceType, out var member))
+                    return member + "()";
+                return m_analysis.GeneratedMaps.FirstOrDefault(map => map.ServiceTypeFullName == serviceType) is { } map
+                    ? map.MemberName + "()"
+                    : null;
             }
 
             /// <summary>
@@ -88,7 +136,7 @@ namespace FactoryGenerator
 
                     foreach (var pair in func.Implementations)
                     {
-                        var track = pair.Key.Disposable || pair.Key.AsyncDisposable ? "\n        TrackResolvedInstance(value);" : string.Empty;
+                        const string track = "\n        TrackResolvedInstance(value);";
                         yield return $@"
     internal {pair.Key.TypeFullName} {ImplementationMember(func, pair.Key)}({parameters})
     {{
@@ -117,14 +165,15 @@ namespace FactoryGenerator
                 {
                     arguments.RejectShared(implementation);
                     func.Implementations[implementation] = ResolveInjection(implementation, this, arguments);
-                    m_memberNames.Add(ImplementationMember(func, implementation));
+                    func.ImplementationMembers[implementation] = ReserveUniqueName(
+                        m_memberNames, func.Member + "_" + implementation.Name.Replace("()", string.Empty));
                 }
 
                 return func;
             }
 
             private static string ImplementationMember(ParameterizedFunc func, InjectionData implementation) =>
-                func.Member + "_" + implementation.Name.Replace("()", string.Empty);
+                func.ImplementationMembers[implementation];
 
             private sealed class ParameterizedFunc
             {
@@ -139,6 +188,7 @@ namespace FactoryGenerator
                 public string Service { get; }
                 public FuncArguments Arguments { get; }
                 public Dictionary<InjectionData, InjectionResolution> Implementations { get; } = new();
+                public Dictionary<InjectionData, string> ImplementationMembers { get; } = new();
             }
         }
     }

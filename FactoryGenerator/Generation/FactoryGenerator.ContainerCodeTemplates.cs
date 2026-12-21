@@ -30,7 +30,7 @@ namespace FactoryGenerator
             var deferrals = new Deferrals(analysis);
             var resolutions = ResolveInjections(ordered, deferrals);
 
-            CheckForCycles(interfaceInjectors, availableInterfaceFullNames, resolutions);
+            CheckForCycles(interfaceInjectors, availableInterfaceFullNames, resolutions, deferrals);
             ValidateMapRequests(analysis.Maps, ordered, resolutions);
             log.Log(LogLevel.Debug, "Starting Code Generation");
             var usingStatements = $@"
@@ -281,6 +281,7 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                             .Concat(ordered.Select(injection => injection.Name.Replace("()", string.Empty)))
                                                             .Concat(ordered.Select(injection => injection.LazyFieldName))
                                                             .Concat(deferrals.MemberNames)
+                                                            .Concat(deferrals.ParameterIdentifiers)
                                                             .Concat(analysis.GeneratedMaps.SelectMany(map => new[]
                                                             {
                                                                 map.MemberName,

@@ -38,7 +38,11 @@ namespace FactoryGenerator
                                  ?? ImmutableArray<ParameterData>.Empty;
                 foreach (var parameter in parameters)
                 {
-                    if (!ambiguous.TryGetValue(parameter.LookupTypeName, out var map))
+                    var serviceType = TryUnwrapParameterizedFunc(parameter.LookupTypeName)?.Service
+                                      ?? TryUnwrapGeneric(parameter.LookupTypeName, FuncPrefix)
+                                      ?? TryUnwrapGeneric(parameter.LookupTypeName, LazyPrefix)
+                                      ?? parameter.LookupTypeName;
+                    if (!ambiguous.TryGetValue(serviceType, out var map))
                         continue;
 
                     throw new GeneratorDiagnosticException(AmbiguousMap,

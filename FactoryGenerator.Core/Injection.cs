@@ -191,7 +191,8 @@ namespace FactoryGenerator
                 typeFullName, typeMemberName,
                 parameter.HasExplicitDefaultValue, parameter.IsParams, parameter.Name,
                 collectionKind, elemFull, elemMember,
-                isNullable);
+                isNullable,
+                parameter.Type is INamedTypeSymbol nullableType && nullableType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T);
         }
 
         /// <summary>

@@ -160,12 +160,49 @@ namespace FactoryGenerator.Containerless
 
         private Func<string> ConstructorCreation(InjectionData injection, WorldNode node, FuncArguments? funcArguments)
         {
-            var (constructor, analysis) = GetBestConstructor(injection, Available(funcArguments));
+            ConstructorData? constructor;
+            ParameterAnalysis analysis;
+            if (funcArguments is null)
+            {
+                var result = GetBestConstructor(injection, m_available);
+                constructor = result.Constructor;
+                analysis = result.Analysis;
+            }
+            else
+            {
+                (constructor, analysis) = GetBestFuncConstructor(injection, funcArguments);
+            }
             if (constructor is null)
                 throw new GeneratorDiagnosticException(NoConstructionMethod, $"No Construction method for {injection.TypeFullName}. Lambda was null.");
 
             var arguments = Arguments(constructor.Parameters, analysis, node, injection, funcArguments);
             return () => $"new {injection.TypeFullName}({arguments()})";
+        }
+
+        private (ConstructorData? Constructor, ParameterAnalysis Analysis) GetBestFuncConstructor(InjectionData injection, FuncArguments funcArguments)
+        {
+            ConstructorData? best = null;
+            var bestAnalysis = default(ParameterAnalysis);
+            foreach (var constructor in injection.Constructors)
+            {
+                if (!funcArguments.TryBind(constructor.Parameters, out var bound))
+                    continue;
+
+                var unbound = ImmutableArray.CreateRange(constructor.Parameters.Where(parameter => !bound.ContainsKey(parameter)));
+                var analysis = AnalyzeParameters(unbound, m_available);
+                if (analysis.IsSatisfied)
+                    return (constructor, analysis);
+                if (best is null || analysis.MissingCount < bestAnalysis.MissingCount)
+                {
+                    best = constructor;
+                    bestAnalysis = analysis;
+                }
+            }
+
+            if (best is null && injection.Constructors.Length > 0)
+                funcArguments.Bind(injection.Constructors[0].Parameters, injection);
+
+            return (best, bestAnalysis);
         }
 
         private Func<string> LambdaCreation(InjectionData injection, LambdaData lambda, WorldNode node, FuncArguments? funcArguments)
@@ -181,13 +218,13 @@ namespace FactoryGenerator.Containerless
                 return () => $"({source()}).{lambda.MemberName}";
             }
 
-            var arguments = Arguments(lambda.MethodParameters, AnalyzeParameters(lambda.MethodParameters, Available(funcArguments)), node, injection, funcArguments);
+            var bound = funcArguments?.Bind(lambda.MethodParameters, injection);
+            var unbound = bound is null
+                ? lambda.MethodParameters
+                : ImmutableArray.CreateRange(lambda.MethodParameters.Where(parameter => !bound.ContainsKey(parameter)));
+            var arguments = Arguments(lambda.MethodParameters, AnalyzeParameters(unbound, m_available), node, injection, funcArguments);
             return () => $"({source()}).{GetLambdaMethodName(lambda)}({arguments()})";
         }
-
-        /// <summary>The services available to an implementation, plus the arguments a <c>Func</c> constructing it supplies.</summary>
-        private HashSet<string> Available(FuncArguments? funcArguments) =>
-            funcArguments is null ? m_available : funcArguments.Extend(m_available);
 
         private Func<string> Arguments(ImmutableArray<ParameterData> parameters, ParameterAnalysis analysis, WorldNode node, InjectionData requester, FuncArguments? funcArguments = null)
         {

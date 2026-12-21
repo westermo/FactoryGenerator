@@ -116,7 +116,7 @@ namespace FactoryGenerator
         {
             foreach (var parameter in GetInjectedParameters(symbol))
             {
-                var type = parameter.Type;
+                var type = DeferredServiceType(parameter.Type) ?? parameter.Type;
                 if (SymbolUtility.GetCollectionKind(type) != CollectionKind.None)
                 {
                     type = type switch
