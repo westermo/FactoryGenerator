@@ -39,7 +39,10 @@ namespace FactoryGenerator.Containerless
                         throw new GeneratorDiagnosticException(ContainerlessDiagnostics.InvalidEntryPoint, entry.Error);
                     if (!analysis.InterfaceInjectors.ContainsKey(entry.ServiceFullName))
                         throw new GeneratorDiagnosticException(ContainerlessDiagnostics.MissingEntryPointImplementation,
-                            $"Entry point {entry.ServiceFullName} has no [Inject]ed implementation.");
+                            $"Entry point {entry.ServiceFullName} has no [Inject]ed implementation."
+                            + (entry.IsInterface
+                                ? string.Empty
+                                : $" A class is only injected as itself when it declares no interfaces of its own or is marked [Self]; a derived class is injected as {entry.ServiceFullName} with [As<{entry.ServiceFullName}>]."));
 
                     var world = World.Build(analysis, entry.ServiceFullName, RootWriter.ReservedNames);
                     var hintPrefix = entry.Namespace is null ? string.Empty : entry.Namespace + ".";

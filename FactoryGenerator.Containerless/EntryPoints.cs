@@ -17,13 +17,14 @@ namespace FactoryGenerator.Containerless
     internal sealed class EntryPointData : IEquatable<EntryPointData>
     {
         public EntryPointData(string serviceFullName, string qualifiedName, string? @namespace, string rootName,
-                              bool isPublic, string forwarders, string? error)
+                              bool isPublic, bool isInterface, string forwarders, string? error)
         {
             ServiceFullName = serviceFullName;
             QualifiedName = qualifiedName;
             Namespace = @namespace;
             RootName = rootName;
             IsPublic = isPublic;
+            IsInterface = isInterface;
             Forwarders = forwarders;
             Error = error;
         }
@@ -40,7 +41,13 @@ namespace FactoryGenerator.Containerless
         public string RootName { get; }
         public bool IsPublic { get; }
 
-        /// <summary>The root's members that implement the entry interface by forwarding to the resolved instance.</summary>
+        /// <summary>
+        /// True when the entry point is an interface, which the root implements by forwarding; a class entry point
+        /// cannot be implemented that way, so its root only holds the resolved instance.
+        /// </summary>
+        public bool IsInterface { get; }
+
+        /// <summary>The root's members that implement the entry interface by forwarding to the resolved instance; empty for a class.</summary>
         public string Forwarders { get; }
 
         /// <summary>Why this entry point cannot be generated, or null when it is valid.</summary>
@@ -53,6 +60,7 @@ namespace FactoryGenerator.Containerless
             && Namespace == other.Namespace
             && RootName == other.RootName
             && IsPublic == other.IsPublic
+            && IsInterface == other.IsInterface
             && Forwarders == other.Forwarders
             && Error == other.Error;
 
@@ -89,18 +97,21 @@ namespace FactoryGenerator.Containerless
         {
             var qualifiedName = type.ToDisplayString(TypeFormat);
             var rootName = "RootFor" + RootNameSuffix(type);
-            if (type is not INamedTypeSymbol { TypeKind: TypeKind.Interface } service)
-                return Invalid($"Entry point {type} must be an interface: the generated root implements it by forwarding to the resolved instance.");
+            if (type is not INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Class } service || service.SpecialType == SpecialType.System_Object)
+                return Invalid($"Entry point {type} must be an interface or a class.");
+
+            var @namespace = service.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : null;
+            if (service.TypeKind == TypeKind.Class)
+                return new EntryPointData(type.ToString()!, qualifiedName, @namespace, rootName, IsEffectivelyPublic(service), isInterface: false, string.Empty, error: null);
 
             if (service.AllInterfaces.Add(service).SelectMany(iface => iface.GetMembers()).FirstOrDefault(member => member.IsStatic && (member.IsAbstract || member.IsVirtual)) is { } staticMember)
                 return Invalid($"Entry point {type} cannot be implemented by a forwarding root because it declares the static abstract member {staticMember}.");
 
-            var @namespace = service.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : null;
             var reserved = new HashSet<string>(StringComparer.Ordinal) { rootName, "Value", "Overrides", "Switches", "m_value", "m_disposed", "Dispose", "DisposeAsync", "Resolve", "Equals", "GetHashCode", "ToString", "GetType" };
-            return new EntryPointData(type.ToString()!, qualifiedName, @namespace, rootName, IsEffectivelyPublic(service),
+            return new EntryPointData(type.ToString()!, qualifiedName, @namespace, rootName, IsEffectivelyPublic(service), isInterface: true,
                                       RenderForwarders(service, reserved), error: null);
 
-            EntryPointData Invalid(string error) => new(type.ToString()!, qualifiedName, null, rootName, false, string.Empty, error);
+            EntryPointData Invalid(string error) => new(type.ToString()!, qualifiedName, null, rootName, false, false, string.Empty, error);
         }
 
         private static string RootNameSuffix(ITypeSymbol type) =>

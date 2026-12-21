@@ -717,9 +717,70 @@ public class ContainerlessGeneratorTests
     }
 
     [Test]
+    public void ClassEntryPointsAreHeldByTheRootWhichConvertsToThemAndDisposesTheWorld()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.App>]
+            [assembly: EntryPoint<Sample.Application>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Entries { get; } = new();
+            }
+
+            public abstract class Application
+            {
+                public string Name { get; set; } = "application";
+            }
+
+            public interface IClock;
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock, IDisposable
+            {
+                public void Dispose() => Log.Entries.Add("Clock");
+            }
+
+            [Inject, Self, As<Application>]
+            public sealed class App(IClock clock) : Application, IDisposable
+            {
+                public IClock Clock => clock;
+                public void Dispose() => Log.Entries.Add("App");
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    string description;
+                    using (var root = App.Resolve())
+                    {
+                        App app = root;
+                        description = $"{ReferenceEquals(app, root.Value)}|{app.Name}|{app.Clock is Clock}";
+                    }
+
+                    using (var root = Application.Resolve())
+                        description += $"|{root.Value is App}";
+
+                    return description + "|" + string.Join(",", Log.Entries);
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("True|application|True|True|App,Clock,App,Clock");
+    }
+
+    [Test]
     [Arguments("CycleThroughServices")]
     [Arguments("CycleThroughCollection")]
-    [Arguments("EntryPointIsAClass")]
+    [Arguments("EntryPointIsAStruct")]
+    [Arguments("ClassEntryPointNotInjectedAsItself")]
     [Arguments("EntryPointWithoutImplementation")]
     [Arguments("ContainerDependency")]
     [Arguments("UnusedFuncArgument")]
@@ -746,11 +807,17 @@ public class ContainerlessGeneratorTests
                 [Inject] public sealed class App(IEnumerable<IHandler> handlers) : IApp;
                 [Inject] public sealed class Handler(IApp app) : IHandler;
                 """, "FG003"),
-            "EntryPointIsAClass" => ("""
+            "EntryPointIsAStruct" => ("""
                 [assembly: EntryPoint<Sample.App>]
                 namespace Sample;
-                [Inject, Self] public sealed class App;
+                [Inject, Self] public struct App;
                 """, "FG006"),
+            "ClassEntryPointNotInjectedAsItself" => ("""
+                [assembly: EntryPoint<Sample.App>]
+                namespace Sample;
+                public interface IApp;
+                [Inject] public sealed class App : IApp;
+                """, "FG007"),
             "EntryPointWithoutImplementation" => ("""
                 [assembly: EntryPoint<Sample.IApp>]
                 namespace Sample;
