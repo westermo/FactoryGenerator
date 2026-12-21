@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797611179455,
+  "lastUpdate": 1797853360675,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2412,6 +2412,90 @@ window.BENCHMARK_DATA = {
             "value": 10.289427300485281,
             "unit": "ns",
             "range": "± 0.03601395260263297"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cf461039c452b2c2f199e88bca08dad5d1bac6ab",
+          "message": "Support Func<T>, Lazy<T> and Func<TArg..., T> in the container generator (#39)\n\n* Support Func<T>, Lazy<T> and Func<TArg..., T> in the container generator\n\nShare Func parsing, argument binding and FG010 between both generators via Core.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix deferred Func binding and discovery edge cases\n\nHandle nullable value arguments, constructor selection, shadowed identifiers, generic factory/map discovery, cycle validation and runtime disposal tracking.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix deferred wrapper and map discovery edge cases\n\nPreserve nullable wrapper identity, generic factory registrations, and explicit wrapper services. Keep Func reservations private and validate map requests against emitted bindings.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-21T12:33:46+01:00",
+          "tree_id": "8a8b6fba6c121386fe07e198083e59d9266dbf79",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/cf461039c452b2c2f199e88bca08dad5d1bac6ab"
+        },
+        "date": 1797853360050,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 92.05717315123631,
+            "unit": "ns",
+            "range": "± 1.194508207878469"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 9.499455345670382,
+            "unit": "ns",
+            "range": "± 0.07329215358061678"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 10.458414342786584,
+            "unit": "ns",
+            "range": "± 0.043292835637062016"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 11.742402452230454,
+            "unit": "ns",
+            "range": "± 0.04251587813051365"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 18.611377507448196,
+            "unit": "ns",
+            "range": "± 0.05090890714399615"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 6625.122121957632,
+            "unit": "ns",
+            "range": "± 63.45147397996212"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 6508.468735286167,
+            "unit": "ns",
+            "range": "± 17.21018784299757"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 7203.062445958455,
+            "unit": "ns",
+            "range": "± 49.397114502876384"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 23.97328351012298,
+            "unit": "ns",
+            "range": "± 0.11719809296457293"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 20.696810845534007,
+            "unit": "ns",
+            "range": "± 0.09259783094555313"
           }
         ]
       }
