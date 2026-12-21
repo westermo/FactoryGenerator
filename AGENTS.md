@@ -10,7 +10,7 @@ section before changing behavior.
 |---|---|
 | `FactoryGenerator/` | Source generator (NuGet `FactoryGenerator`) that emits `<Assembly>.Generated.DependencyInjectionContainer`, lifetime scopes, `IMap<,>` maps and the `ContainerEntryPoint` plugin registration. |
 | `FactoryGenerator.Containerless/` | Source generator (NuGet `FactoryGenerator.Containerless`) that turns `[assembly: EntryPoint<T>]` into a static `T.Resolve(...)` building a closed world as straight-line code. |
-| `FactoryGenerator.Core/` | **Not a project.** Shared scanning/analysis code (`GeneratorCore`, `InjectionData`, diagnostics FG001–FG005) compiled into *both* generators via `<Compile Include="..\FactoryGenerator.Core\**\*.cs" LinkBase="Core"/>`. A change here affects both generators. |
+| `FactoryGenerator.Core/` | **Not a project.** Shared scanning/analysis code (`GeneratorCore`, `InjectionData`, `Func`/`Lazy` request binding, shared diagnostics in `GeneratorCore.Diagnostics.cs`) compiled into *both* generators via `<Compile Include="..\FactoryGenerator.Core\**\*.cs" LinkBase="Core"/>`. A change here affects both generators. |
 | `FactoryGenerator.Attributes/` | Runtime package (`netstandard2.0`): attributes, `IContainer`, `IMap<,>`, `ContainerRegistry`, disposal helpers. |
 | `FactoryGenerator.Extensions.AspNetCore/` | ASP.NET Core integration (service provider adapter, per-request scope middleware). |
 | `Tests/` | TUnit test projects, plus `TestData/Inherited` + `TestData/Inheritor` (real projects compiled with the generator) and `TestWebApp`. |

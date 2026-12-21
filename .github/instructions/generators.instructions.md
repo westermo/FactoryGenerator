@@ -39,6 +39,6 @@ These projects are Roslyn incremental generators loaded into the consumer's comp
 ## Ordering invariants
 
 - `InjectionAnalysis.RawInjections` is discovery order: breadth-first over the assemblies that can reach `FactoryGenerator.Attributes`, and per type the type itself,
-  then its methods, then its properties. The generated container's positional `[Boolean]` constructor parameters follow this order, so it is public API;
-  don't substitute `Ordered` for it.
+  then its methods, then its properties. The positional `[Boolean]` parameters of the generated container's constructor and of the containerless `T.Resolve(...)`
+  follow this order, so it is public API; don't substitute `Ordered` for it.
 - `InjectionAnalysis.Ordered` is resolution precedence: `InjectionPriority`, then reference distance (closer assemblies win), then assembly name. Later entries win.

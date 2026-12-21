@@ -41,6 +41,9 @@ FG0NN | FactoryGenerator | Error | Short title in sentence case
 
 When a release ships, rows move to `AnalyzerReleases.Shipped.md` under a `## Release x.y.z` heading. Changing the severity or category of a shipped rule goes under `### Changed Rules`.
 
+If a containerless-only diagnostic becomes shared, move its descriptor to `GeneratorCore.Diagnostics.cs` keeping the same ID, and add its row to
+`FactoryGenerator/AnalyzerReleases.Unshipped.md` (FG010 went this way when the container generator gained `Func<TArg..., T>`).
+
 ## 3. Raise it
 
 Throw from the point where the invalid input is detected; the generator's `SourceProductionContext` boundary catches it and reports it:
@@ -53,7 +56,7 @@ Name the offending types or members by full name so the user can find them. Don'
 
 ## 4. Document it
 
-Mention the ID in the `README.md` section describing the feature (e.g. the Containerless Worlds section lists `FG010`).
+Mention the ID in each `README.md` section describing the affected feature (e.g. `FG010` appears in both Deferred Resolution and Containerless Worlds).
 
 ## 5. Test it
 
