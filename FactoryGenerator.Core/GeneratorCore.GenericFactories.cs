@@ -116,19 +116,26 @@ namespace FactoryGenerator
         {
             foreach (var parameter in GetInjectedParameters(symbol))
             {
-                var type = parameter.Type;
-                if (SymbolUtility.GetCollectionKind(type) != CollectionKind.None)
+                var deferredType = DeferredServiceType(parameter.Type);
+                var dependencyTypes = deferredType is null
+                    ? new[] { parameter.Type }
+                    : new[] { parameter.Type, deferredType };
+                foreach (var dependencyType in dependencyTypes)
                 {
-                    type = type switch
+                    var type = dependencyType;
+                    if (SymbolUtility.GetCollectionKind(type) != CollectionKind.None)
                     {
-                        IArrayTypeSymbol array => array.ElementType,
-                        INamedTypeSymbol named when named.TypeArguments.Length == 1 => named.TypeArguments[0],
-                        _ => type
-                    };
-                }
+                        type = type switch
+                        {
+                            IArrayTypeSymbol array => array.ElementType,
+                            INamedTypeSymbol named when named.TypeArguments.Length == 1 => named.TypeArguments[0],
+                            _ => type
+                        };
+                    }
 
-                if (visitedTypes.Add(type))
-                    pendingTypes.Enqueue(type);
+                    if (visitedTypes.Add(type))
+                        pendingTypes.Enqueue(type);
+                }
             }
         }
 

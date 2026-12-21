@@ -17,7 +17,8 @@ namespace FactoryGenerator
         private static void CheckForCycles(
             Dictionary<string, List<InjectionData>> interfaceInjectors,
             HashSet<string> availableInterfaceFullNames,
-            IReadOnlyDictionary<InjectionData, InjectionResolution> resolutions)
+            IReadOnlyDictionary<InjectionData, InjectionResolution> resolutions,
+            Deferrals deferrals)
         {
             var graph = new Dictionary<string, HashSet<string>>();
             var nodeOwner = new Dictionary<string, List<InjectionData>>();
@@ -27,7 +28,10 @@ namespace FactoryGenerator
                 var (fallback, gated) = SelectImplementations(pair.Value);
                 var reachable = Enumerable.Reverse(gated).Select(selection => selection.Selected)
                                           .Append(fallback).OfType<InjectionData>().Distinct().ToList();
-                graph[pair.Key] = new HashSet<string>(reachable.SelectMany(injection => GetDependencies(injection, resolutions[injection], availableInterfaceFullNames)));
+                graph[pair.Key] = new HashSet<string>(reachable.SelectMany(injection =>
+                    deferrals.RequiresArguments(injection, resolutions[injection])
+                        ? Enumerable.Empty<string>()
+                        : GetDependencies(injection, resolutions[injection], availableInterfaceFullNames)));
                 nodeOwner[pair.Key] = reachable;
             }
 

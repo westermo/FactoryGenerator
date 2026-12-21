@@ -98,6 +98,8 @@ namespace FactoryGenerator
 
     internal sealed class ParameterData : IEquatable<ParameterData>
     {
+        private readonly string m_lookupTypeName;
+
         public string TypeFullName { get; }
         public string TypeMemberName { get; }
         public bool HasExplicitDefault { get; }
@@ -107,20 +109,22 @@ namespace FactoryGenerator
         public string? CollectionElementFullName { get; }
         public string? CollectionElementMemberName { get; }
         public bool IsNullable { get; }
+        public bool IsNullableValueType { get; }
 
         public bool IsCollection => CollectionKind != CollectionKind.None;
 
-        /// <summary>The service type to look up for this parameter: its type without a nullable annotation.</summary>
-        public string LookupTypeName => IsNullable ? TypeFullName.TrimEnd('?') : TypeFullName;
+        /// <summary>The service type to look up for this parameter, removing only reference-type nullable annotations.</summary>
+        public string LookupTypeName => m_lookupTypeName;
 
         public ParameterData(
             string typeFullName, string typeMemberName,
             bool hasExplicitDefault, bool isParams, string name,
             CollectionKind collectionKind, string? collectionElementFullName, string? collectionElementMemberName,
-            bool isNullable)
+            bool isNullable, bool isNullableValueType, string? lookupTypeName = null)
         {
             TypeFullName = typeFullName;
             TypeMemberName = typeMemberName;
+            m_lookupTypeName = lookupTypeName ?? (isNullable && !isNullableValueType ? typeFullName.TrimEnd('?') : typeFullName);
             HasExplicitDefault = hasExplicitDefault;
             IsParams = isParams;
             Name = name;
@@ -128,6 +132,7 @@ namespace FactoryGenerator
             CollectionElementFullName = collectionElementFullName;
             CollectionElementMemberName = collectionElementMemberName;
             IsNullable = isNullable;
+            IsNullableValueType = isNullableValueType;
         }
 
         public bool Equals(ParameterData? other)
@@ -142,7 +147,8 @@ namespace FactoryGenerator
                 && CollectionKind == other.CollectionKind
                 && CollectionElementFullName == other.CollectionElementFullName
                 && CollectionElementMemberName == other.CollectionElementMemberName
-                && IsNullable == other.IsNullable;
+                && IsNullable == other.IsNullable
+                && IsNullableValueType == other.IsNullableValueType;
         }
 
         public override bool Equals(object? obj) => obj is ParameterData other && Equals(other);

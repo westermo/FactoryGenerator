@@ -132,6 +132,101 @@ public sealed class Consumer(IMap<IKey, IBase> map);
     }
 
     [Test]
+    public void GenericServiceMapsReportAmbiguityWhenRequestedThroughLazy()
+    {
+        const string source = """
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IKey;
+public interface IBase;
+public interface IFirst<T> : IBase where T : IKey;
+public interface ISecond<T> : IBase where T : IKey;
+public sealed class Alpha : IKey;
+
+[Inject] public sealed class FirstHandler : IFirst<Alpha>;
+[Inject] public sealed class SecondHandler : ISecond<Alpha>;
+[Inject, Self] public sealed class Consumer(System.Lazy<IMap<IKey, IBase>> map);
+}
+""";
+        var (runResult, _) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldHaveSingleItem().Id.ShouldBe("FG005");
+    }
+
+    [Test]
+    public void GenericServiceMapsDoNotInferTargetsOfExplicitlyRegisteredLazyServices()
+    {
+        const string source = """
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IKey;
+public interface IBase;
+public interface IFirst<T> : IBase where T : IKey;
+public interface ISecond<T> : IBase where T : IKey;
+public sealed class Alpha : IKey;
+
+[Inject] public sealed class FirstHandler : IFirst<Alpha>;
+[Inject] public sealed class SecondHandler : ISecond<Alpha>;
+
+[Inject, Self]
+public sealed class Registrations
+{
+    [Inject]
+    public System.Lazy<IMap<IKey, IBase>> CreateMap() => new(() => null!);
+}
+
+[Inject, Self] public sealed class Consumer(System.Lazy<IMap<IKey, IBase>> map);
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+    }
+
+    [Test]
+    public void GenericServiceMapsIgnoreFuncArgumentsBoundToAmbiguousMapParameters()
+    {
+        const string source = """
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IKey;
+public interface IBase;
+public interface IFirst<T> : IBase where T : IKey;
+public interface ISecond<T> : IBase where T : IKey;
+public interface IWidget;
+public sealed class Alpha : IKey;
+
+[Inject] public sealed class FirstHandler : IFirst<Alpha>;
+[Inject] public sealed class SecondHandler : ISecond<Alpha>;
+[Inject] public sealed class Widget(string name, IMap<IKey, IBase> map) : IWidget;
+[Inject, Self] public sealed class App(System.Func<string, IMap<IKey, IBase>, IWidget> widgets);
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+    }
+
+    [Test]
     public void GenericServiceMapsIgnoreAmbiguityInUnselectedConstructors()
     {
         const string source = """
@@ -1484,6 +1579,571 @@ public sealed class Service
               .SelectMany(pair => pair.Value)
               .SelectMany(step => step.Outputs)
               .ShouldAllBe(output => output.Reason == IncrementalStepRunReason.Cached || output.Reason == IncrementalStepRunReason.Unchanged);
+    }
+
+    [Test]
+    public void FuncAndLazyDeferResolutionThroughTheContainer()
+    {
+        var assemblyName = "Deferral" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using System;
+using System.Collections.Generic;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+
+namespace {{assemblyName}}
+{
+public interface IClock;
+public interface IWidget { int Id { get; } }
+public interface IExpensive;
+public interface IParent { IChild Child(); }
+public interface IChild;
+
+public static class Log
+{
+    public static List<string> Built { get; } = new();
+}
+
+[Inject, Singleton]
+public sealed class Clock : IClock
+{
+    public Clock() => Log.Built.Add("Clock");
+}
+
+[Inject]
+public sealed class Widget : IWidget
+{
+    private static int s_next;
+    public Widget(IClock clock) { Id = ++s_next; Log.Built.Add("Widget"); }
+    public int Id { get; }
+}
+
+[Inject]
+public sealed class Expensive : IExpensive
+{
+    public Expensive() => Log.Built.Add("Expensive");
+}
+
+// Deferral breaks the cycle Parent -> Child -> Parent.
+[Inject]
+public sealed class Parent(Func<IChild> children) : IParent
+{
+    public IChild Child() => children();
+}
+
+[Inject]
+public sealed class Child(IParent parent) : IChild;
+
+[Inject, Self]
+public sealed class App(Func<IWidget> widgets, Lazy<IExpensive> expensive, Func<IClock> clocks, IParent parent)
+{
+    public string Run()
+    {
+        var before = string.Join(",", Log.Built);
+        var first = widgets();
+        var second = widgets();
+        var sameExpensive = ReferenceEquals(expensive.Value, expensive.Value);
+        var sameClock = ReferenceEquals(clocks(), clocks());
+        return $"{before}|{first.Id != second.Id}|{sameExpensive}|{sameClock}|{parent.Child() is Child}|{string.Join(",", Log.Built)}";
+    }
+}
+
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer().Resolve<App>().Run();
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("|True|True|True|True|Clock,Widget,Widget,Expensive");
+    }
+
+    [Test]
+    public void FuncArgumentsArePassedToTheImplementationAndTheRestIsResolved()
+    {
+        var assemblyName = "FuncArguments" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using System;
+using System.Collections.Generic;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+
+namespace {{assemblyName}}
+{
+public interface IClock { string Now { get; } }
+public interface ITheme { string Name { get; } }
+public interface IGreeter { string Greet(); }
+public interface IPanel { string Theme { get; } }
+
+[Inject, Singleton]
+public sealed class Clock : IClock
+{
+    public string Now => "noon";
+}
+
+[Inject]
+public sealed class DefaultTheme : ITheme
+{
+    public string Name => "default";
+}
+
+public sealed class CustomTheme(string name) : ITheme
+{
+    public string Name => name;
+}
+
+[Inject]
+public sealed class Greeter(string name, IClock clock, string greeting) : IGreeter, IDisposable
+{
+    public static int Disposed;
+    public string Greet() => $"{greeting} {name} at {clock.Now}";
+    public void Dispose() => Disposed++;
+}
+
+[Inject, Boolean("Loud")]
+public sealed class LoudGreeter(string name, string greeting) : IGreeter
+{
+    public string Greet() => $"{greeting.ToUpperInvariant()} {name.ToUpperInvariant()}";
+}
+
+// Both the Func and the container can construct it: the argument shadows the registered ITheme.
+[Inject]
+public sealed class Panel(ITheme theme) : IPanel
+{
+    public string Theme => theme.Name;
+}
+
+[Inject, Self]
+public sealed class App(Func<string, string, IGreeter> greeters, Func<ITheme, IPanel> panels, IPanel panel)
+{
+    public List<IGreeter> Created { get; } = new();
+    public string Run()
+    {
+        Created.Add(greeters("Ada", "Hello"));
+        Created.Add(greeters("Bob", "Hi"));
+        return $"{Created[0].Greet()}|{Created[1].Greet()}|{panels(new CustomTheme("custom")).Theme}|{panel.Theme}";
+    }
+}
+
+public static class Probe
+{
+    public static string Run(bool loud)
+    {
+        var container = new DependencyInjectionContainer(loud);
+        var app = container.Resolve<App>();
+        var result = app.Run();
+        string direct;
+        try
+        {
+            container.Resolve<IGreeter>();
+            direct = "resolved";
+        }
+        catch (InvalidOperationException)
+        {
+            direct = "throws";
+        }
+
+        GC.Collect();
+        container.Dispose();
+        GC.KeepAlive(app);
+        return $"{result}|{direct}|{Greeter.Disposed}";
+    }
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, [false]).ShouldBe("Hello Ada at noon|Hi Bob at noon|custom|default|throws|2");
+        probe.GetMethod("Run")!.Invoke(null, [true]).ShouldBe("HELLO ADA|HI BOB|custom|default|throws|2");
+    }
+
+    [Test]
+    [Arguments("public sealed class Widget(string name) : IWidget;", "System.Func<string, int, IWidget>")]
+    [Arguments("public sealed class Widget(string name) : IWidget; [Inject, Boolean(\"Plain\")] public sealed class PlainWidget : IWidget;", "System.Func<string, IWidget>")]
+    [Arguments("[Singleton] public sealed class Widget(string name) : IWidget;", "System.Func<string, IWidget>")]
+    public void InvalidFuncArgumentsAreReported(string widget, string func)
+    {
+        var source = $$"""
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IWidget;
+[Inject] {{widget}}
+[Inject] public sealed class App({{func}} widgets);
+}
+""";
+
+        var (runResult, _) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldHaveSingleItem().Id.ShouldBe("FG010");
+    }
+
+    [Test]
+    public void FuncArgumentBindingPreservesNullableValueTypes()
+    {
+        const string source = """
+using FactoryGenerator.Attributes;
+namespace Sample
+{
+public interface IWidget;
+[Inject] public sealed class Widget(int value) : IWidget;
+[Inject, Self] public sealed class App(System.Func<int?, IWidget> widgets);
+}
+""";
+        var (runResult, _) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldHaveSingleItem().Id.ShouldBe("FG010");
+    }
+
+    [Test]
+    public void ParameterizedFuncSelectsAConstructorThatConsumesItsArguments()
+    {
+        var assemblyName = "FuncOverload" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IWidget { string Name { get; } }
+[Inject]
+public sealed class Widget : IWidget
+{
+    public Widget() => Name = "parameterless";
+    public Widget(string name) => Name = name;
+    public string Name { get; }
+}
+[Inject, Self]
+public sealed class App(System.Func<string, IWidget> widgets)
+{
+    public string Run() => widgets("selected").Name;
+}
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer().Resolve<App>().Run();
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("selected");
+    }
+
+    [Test]
+    public void RemainingSameTypeParametersStayExternalToFuncArguments()
+    {
+        var assemblyName = "FuncPartialBinding" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IWidget { string Describe(); }
+[Inject]
+public sealed class Widget(string name, string greeting) : IWidget
+{
+    public string Describe() => greeting + " " + name;
+}
+[Inject, Self]
+public sealed class App(System.Func<string, IWidget> widgets) { public string Run() => widgets("Ada").Describe(); }
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer("Hello").Resolve<App>().Run();
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("Hello Ada");
+    }
+
+    [Test]
+    public void FuncArgumentsCanShadowGeneratedLocalsAndMemberNames()
+    {
+        var assemblyName = "FuncNameCollisions" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using System;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IWidget { string Name { get; } }
+public interface IKeyedWidget { string Name { get; } }
+public sealed class ExternalName(string value) { public string Value { get; } = value; }
+[Inject]
+public sealed class Widget : IWidget
+{
+    public Widget(string name, ExternalName Func_string_{{assemblyName}}_IWidget) => Name = name + Func_string_{{assemblyName}}_IWidget.Value;
+    public Widget(int id, Guid __argument0) => Name = id.ToString() + __argument0.ToString("N");
+    public string Name { get; }
+}
+[Inject, Boolean("__argument0")]
+public sealed class KeyedWidget(int id, Guid __argument0) : IKeyedWidget { public string Name { get; } = id.ToString() + __argument0.ToString("N"); }
+[Inject, Self]
+public sealed class App(System.Func<string, IWidget> named, System.Func<int, IKeyedWidget> numbered)
+{
+    public string Run() => named("name").Name + "|" + numbered(7).Name;
+}
+public static class Probe
+{
+    public static string Run()
+    {
+        var externalId = Guid.NewGuid();
+        var container = new DependencyInjectionContainer(__argument0_1: true, __argument0: externalId, Func_string_{{assemblyName}}_IWidget: new ExternalName("extra"));
+        return container.Resolve<App>().Run() + "|" + externalId.ToString("N");
+    }
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        var result = (string)probe.GetMethod("Run")!.Invoke(null, [])!;
+        var parts = result.Split('|');
+        parts.Length.ShouldBe(3);
+        parts[0].ShouldBe("nameextra");
+        parts[1].ShouldBe("7" + parts[2]);
+        parts[2].ShouldNotBeEmpty();
+    }
+
+    [Test]
+    public void BooleanParameterKeepsNameWhenServiceConstructorUsesSameName()
+    {
+        var assemblyName = "BooleanParameterName" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IClock { string Name { get; } }
+[Inject] public sealed class DefaultClock : IClock { public string Name => "default"; }
+[Inject, Boolean("clock")] public sealed class AlternateClock : IClock { public string Name => "alternate"; }
+[Inject, Self] public sealed class App(IClock clock) { public string Name => clock.Name; }
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer(clock: true).Resolve<App>().Name;
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("alternate");
+    }
+
+    [Test]
+    public void GenericFactoriesAndMapsAreResolvedThroughDeferredWrappers()
+    {
+        var assemblyName = "DeferredGeneric" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IStore<T> { string Name { get; } }
+public sealed class Marker;
+[Inject, Self]
+public sealed class Registrations
+{
+    [Inject]
+    public IStore<T> Create<T>() => new Store<T>();
+}
+public sealed class Store<T> : IStore<T> { public string Name => typeof(T).Name; }
+public interface IKey;
+public sealed class Key : IKey;
+public interface IHandler<T> { string Name { get; } }
+[Inject] public sealed class Handler : IHandler<Key> { public string Name => "map"; }
+[Inject, Self]
+public sealed class App(System.Func<IStore<Marker>> store, System.Lazy<IMap<IKey, object>> map)
+{
+    public string Run() => store().Name + "|" + map.Value.GetOrDefault(new Key())?.GetType().Name;
+}
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer().Resolve<App>().Run();
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("Marker|Handler");
+    }
+
+    [Test]
+    public void DeferredReferenceNullableResultsResolveRegisteredServices()
+    {
+        var assemblyName = "DeferredNullable" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+#nullable enable
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IWidget { string Name { get; } }
+[Inject] public sealed class Widget : IWidget { public string Name => "widget"; }
+[Inject, Self]
+public sealed class App(System.Func<IWidget?> func, System.Lazy<IWidget?> lazy)
+{
+    public string Run() => func()!.Name + "|" + lazy.Value!.Name;
+}
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer().Resolve<App>().Run();
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("widget|widget");
+    }
+
+    [Test]
+    public void DeferredGenericFactoryKeepsExplicitWrapperRegistrations()
+    {
+        var assemblyName = "DeferredExplicitWrapper" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IStore<T> { string Name { get; } }
+public sealed class Marker;
+public sealed class Store<T>(string name) : IStore<T> { public string Name { get; } = name; }
+[Inject, Self]
+public sealed class Registrations
+{
+    [Inject]
+    public System.Lazy<IStore<T>> Create<T>() => new(() => new Store<T>("explicit"));
+}
+[Inject, Self]
+public sealed class App(System.Lazy<IStore<Marker>> store)
+{
+    public string Run() => store.Value.Name;
+}
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer().Resolve<App>().Run();
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("explicit");
+    }
+
+    [Test]
+    public void ParameterizedFactoryMethodResultsAreTrackedByRuntimeDisposalType()
+    {
+        var assemblyName = "DeferredMethod" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+public interface IWidget { string Name { get; } }
+public interface IFactory
+{
+    [Inject] IWidget Create(string name);
+}
+public sealed class Widget(string name) : IWidget, System.IDisposable
+{
+    public static int Disposed;
+    public string Name { get; } = name;
+    public void Dispose() => Disposed++;
+}
+[Inject] public sealed class Factory : IFactory { public IWidget Create(string name) => new Widget(name); }
+[Inject, Self] public sealed class App(System.Func<string, IWidget> widgets) { public IWidget Create() => widgets("item"); }
+public static class Probe
+{
+    public static string Run()
+    {
+        var container = new DependencyInjectionContainer();
+        var app = container.Resolve<App>();
+        var widget = app.Create();
+        var name = widget.Name;
+        System.GC.Collect();
+        container.Dispose();
+        System.GC.KeepAlive(widget);
+        System.GC.KeepAlive(app);
+        return name + "|" + Widget.Disposed;
+    }
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("item|1");
+    }
+
+    [Test]
+    public void ParameterizedFuncDependenciesAreExcludedFromEagerCycleValidation()
+    {
+        var assemblyName = "FuncCycle" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+namespace {{assemblyName}}
+{
+[Inject, Self]
+public sealed class Node(string name, Node? parent)
+{
+    public string Name { get; } = name;
+    public Node? Parent { get; } = parent;
+}
+[Inject, Self]
+public sealed class App(System.Func<string, Node?, Node> nodes) { public Node Create() => nodes("child", null); }
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer().Resolve<App>().Create().Name;
+}
+}
+""";
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("child");
     }
 
     private static CSharpCompilation CreateCompilation(string assemblyName, string source, params MetadataReference[] additionalReferences)

@@ -16,8 +16,6 @@ namespace FactoryGenerator.Containerless
     {
         private const string KeyAtomPrefix = "key:";
         private const string OverrideAtomPrefix = "override:";
-        private const string FuncPrefix = "System.Func<";
-        private const string LazyPrefix = "System.Lazy<";
 
         private readonly InjectionAnalysis m_analysis;
         private readonly HashSet<string> m_available;
@@ -36,28 +34,7 @@ namespace FactoryGenerator.Containerless
         {
             m_analysis = analysis;
             m_localNames = new HashSet<string>(reservedNames, StringComparer.Ordinal);
-
-            // Any service can also be requested deferred, as Func<T> or Lazy<T>.
-            m_available = new HashSet<string>(analysis.AvailableInterfaceFullNames, StringComparer.Ordinal);
-            foreach (var service in analysis.InterfaceInjectors.Keys)
-            {
-                m_available.Add(FuncPrefix + service + ">");
-                m_available.Add(LazyPrefix + service + ">");
-            }
-
-            // A Func<TArg..., T> of a service supplies some of its implementation's parameters itself; it cannot be
-            // listed up front, so every such request any injection makes is added here.
-            foreach (var injection in analysis.InterfaceInjectors.Values.SelectMany(injections => injections).Distinct())
-            {
-                var parameters = injection.Constructors.SelectMany(constructor => constructor.Parameters);
-                if (injection.Lambda is { } lambda)
-                    parameters = parameters.Concat(lambda.MethodParameters);
-                foreach (var parameter in parameters)
-                {
-                    if (TryUnwrapParameterizedFunc(parameter.LookupTypeName) is { } func && analysis.InterfaceInjectors.ContainsKey(func.Service))
-                        m_available.Add(parameter.LookupTypeName);
-                }
-            }
+            m_available = WithDeferredRequests(analysis);
         }
 
         public List<WorldNode> Nodes { get; } = new();
@@ -154,10 +131,7 @@ namespace FactoryGenerator.Containerless
         private WorldNode Instance(InjectionData injection, FuncArguments? arguments = null)
         {
             var shared = injection.Singleton || injection.Scoped;
-            if (shared && arguments is not null)
-                throw new GeneratorDiagnosticException(ContainerlessDiagnostics.InvalidFuncArguments,
-                    $"{arguments.Func} cannot construct {injection.TypeFullName}: it is shared, so it cannot be given arguments per call.");
-
+            arguments?.RejectShared(injection);
             if (shared && m_shared.TryGetValue(injection, out var existing))
                 return existing;
 
@@ -186,12 +160,49 @@ namespace FactoryGenerator.Containerless
 
         private Func<string> ConstructorCreation(InjectionData injection, WorldNode node, FuncArguments? funcArguments)
         {
-            var (constructor, analysis) = GetBestConstructor(injection, Available(funcArguments));
+            ConstructorData? constructor;
+            ParameterAnalysis analysis;
+            if (funcArguments is null)
+            {
+                var result = GetBestConstructor(injection, m_available);
+                constructor = result.Constructor;
+                analysis = result.Analysis;
+            }
+            else
+            {
+                (constructor, analysis) = GetBestFuncConstructor(injection, funcArguments);
+            }
             if (constructor is null)
                 throw new GeneratorDiagnosticException(NoConstructionMethod, $"No Construction method for {injection.TypeFullName}. Lambda was null.");
 
             var arguments = Arguments(constructor.Parameters, analysis, node, injection, funcArguments);
             return () => $"new {injection.TypeFullName}({arguments()})";
+        }
+
+        private (ConstructorData? Constructor, ParameterAnalysis Analysis) GetBestFuncConstructor(InjectionData injection, FuncArguments funcArguments)
+        {
+            ConstructorData? best = null;
+            var bestAnalysis = default(ParameterAnalysis);
+            foreach (var constructor in injection.Constructors)
+            {
+                if (!funcArguments.TryBind(constructor.Parameters, out var bound))
+                    continue;
+
+                var unbound = ImmutableArray.CreateRange(constructor.Parameters.Where(parameter => !bound.ContainsKey(parameter)));
+                var analysis = AnalyzeParameters(unbound, m_available);
+                if (analysis.IsSatisfied)
+                    return (constructor, analysis);
+                if (best is null || analysis.MissingCount < bestAnalysis.MissingCount)
+                {
+                    best = constructor;
+                    bestAnalysis = analysis;
+                }
+            }
+
+            if (best is null && injection.Constructors.Length > 0)
+                funcArguments.Bind(injection.Constructors[0].Parameters, injection);
+
+            return (best, bestAnalysis);
         }
 
         private Func<string> LambdaCreation(InjectionData injection, LambdaData lambda, WorldNode node, FuncArguments? funcArguments)
@@ -207,13 +218,13 @@ namespace FactoryGenerator.Containerless
                 return () => $"({source()}).{lambda.MemberName}";
             }
 
-            var arguments = Arguments(lambda.MethodParameters, AnalyzeParameters(lambda.MethodParameters, Available(funcArguments)), node, injection, funcArguments);
+            var bound = funcArguments?.Bind(lambda.MethodParameters, injection);
+            var unbound = bound is null
+                ? lambda.MethodParameters
+                : ImmutableArray.CreateRange(lambda.MethodParameters.Where(parameter => !bound.ContainsKey(parameter)));
+            var arguments = Arguments(lambda.MethodParameters, AnalyzeParameters(unbound, m_available), node, injection, funcArguments);
             return () => $"({source()}).{GetLambdaMethodName(lambda)}({arguments()})";
         }
-
-        /// <summary>The services available to an implementation, plus the arguments a <c>Func</c> constructing it supplies.</summary>
-        private HashSet<string> Available(FuncArguments? funcArguments) =>
-            funcArguments is null ? m_available : new HashSet<string>(m_available.Concat(funcArguments.Types), StringComparer.Ordinal);
 
         private Func<string> Arguments(ImmutableArray<ParameterData> parameters, ParameterAnalysis analysis, WorldNode node, InjectionData requester, FuncArguments? funcArguments = null)
         {
@@ -259,9 +270,9 @@ namespace FactoryGenerator.Containerless
             var type = parameter.LookupTypeName;
             if (TryUnwrapParameterizedFunc(type) is { } parameterized)
                 return DeferredArgument(NodeKind.Func, parameterized.Service, consumer, parameterized.Arguments);
-            if (TryUnwrap(type, FuncPrefix) is { } funcService)
+            if (TryUnwrapGeneric(type, FuncPrefix) is { } funcService)
                 return DeferredArgument(NodeKind.Func, funcService, consumer);
-            if (TryUnwrap(type, LazyPrefix) is { } lazyService)
+            if (TryUnwrapGeneric(type, LazyPrefix) is { } lazyService)
                 return DeferredArgument(NodeKind.Lazy, lazyService, consumer);
 
             if (!m_analysis.InterfaceInjectors.ContainsKey(type))
@@ -362,85 +373,6 @@ namespace FactoryGenerator.Containerless
 
         /// <summary>The root's nested class that declares the feature-switch properties.</summary>
         public const string SwitchesClass = "Switches";
-
-        private static string? TryUnwrap(string typeName, string prefix) =>
-            typeName.StartsWith(prefix, StringComparison.Ordinal) && typeName.EndsWith(">", StringComparison.Ordinal)
-                ? typeName.Substring(prefix.Length, typeName.Length - prefix.Length - 1)
-                : null;
-
-        /// <summary>Splits <c>System.Func&lt;TArg..., T&gt;</c> with at least one argument into its argument types and <c>T</c>.</summary>
-        private static (IReadOnlyList<string> Arguments, string Service)? TryUnwrapParameterizedFunc(string typeName)
-        {
-            if (TryUnwrap(typeName, FuncPrefix) is not { } inner)
-                return null;
-
-            var parts = new List<string>();
-            var depth = 0;
-            var start = 0;
-            for (var i = 0; i < inner.Length; i++)
-            {
-                switch (inner[i])
-                {
-                    case '<' or '(' or '[':
-                        depth++;
-                        break;
-                    case '>' or ')' or ']':
-                        depth--;
-                        break;
-                    case ',' when depth == 0:
-                        parts.Add(inner.Substring(start, i - start).Trim());
-                        start = i + 1;
-                        break;
-                }
-            }
-
-            if (parts.Count == 0)
-                return null;
-            parts.Add(inner.Substring(start).Trim());
-            return (parts.Take(parts.Count - 1).ToList(), parts[parts.Count - 1]);
-        }
-
-        /// <summary>The arguments of a <c>Func&lt;TArg..., T&gt;</c>, as the lambda parameters its factory declares.</summary>
-        private sealed class FuncArguments
-        {
-            private readonly List<(string Type, string Identifier)> m_arguments;
-
-            public FuncArguments(string func, List<(string Type, string Identifier)> arguments)
-            {
-                Func = func;
-                m_arguments = arguments;
-            }
-
-            /// <summary>The requested <c>Func</c>, for diagnostics.</summary>
-            public string Func { get; }
-
-            public IEnumerable<string> Types => m_arguments.Select(argument => LookupType(argument.Type));
-            public IEnumerable<string> Identifiers => m_arguments.Select(argument => argument.Identifier);
-
-            /// <summary>
-            /// Binds every argument to a parameter of its type: arguments of the same type fill the parameters of that
-            /// type in declaration order. An implementation that leaves an argument unused is an error.
-            /// </summary>
-            public Dictionary<ParameterData, string> Bind(ImmutableArray<ParameterData> parameters, InjectionData implementation)
-            {
-                var remaining = m_arguments.GroupBy(argument => LookupType(argument.Type), StringComparer.Ordinal)
-                                           .ToDictionary(group => group.Key, group => new Queue<string>(group.Select(argument => argument.Identifier)), StringComparer.Ordinal);
-                var bound = new Dictionary<ParameterData, string>();
-                foreach (var parameter in parameters)
-                {
-                    if (remaining.TryGetValue(parameter.LookupTypeName, out var identifiers) && identifiers.Count > 0)
-                        bound[parameter] = identifiers.Dequeue();
-                }
-
-                var unused = remaining.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key).ToList();
-                if (unused.Count > 0)
-                    throw new GeneratorDiagnosticException(ContainerlessDiagnostics.InvalidFuncArguments,
-                        $"{Func} cannot construct {implementation.TypeFullName}: it takes no parameter for the argument(s) of type {string.Join(", ", unused)}.");
-                return bound;
-            }
-
-            private static string LookupType(string type) => type.TrimEnd('?');
-        }
 
         private string ReserveLocal(string candidate) => ReserveUniqueName(m_localNames, candidate);
 

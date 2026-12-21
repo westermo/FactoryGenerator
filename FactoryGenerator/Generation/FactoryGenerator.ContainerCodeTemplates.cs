@@ -27,10 +27,11 @@ namespace FactoryGenerator
             var interfaceMemberNames = analysis.InterfaceMemberNames;
             var availableInterfaceFullNames = analysis.AvailableInterfaceFullNames;
 
-            var resolutions = ResolveInjections(ordered, availableInterfaceFullNames);
+            var deferrals = new Deferrals(analysis);
+            var resolutions = ResolveInjections(ordered, deferrals);
 
-            CheckForCycles(interfaceInjectors, availableInterfaceFullNames, resolutions);
-            ValidateMapRequests(analysis.Maps, ordered, resolutions);
+            CheckForCycles(interfaceInjectors, availableInterfaceFullNames, resolutions, deferrals);
+            ValidateMapRequests(analysis.Maps, ordered, resolutions, analysis.AvailableInterfaceFullNames, deferrals);
             log.Log(LogLevel.Debug, "Starting Code Generation");
             var usingStatements = $@"
 using System;
@@ -226,6 +227,13 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
             foreach (var injection in ordered)
             {
                 var resolution = resolutions[injection];
+                if (deferrals.RequiresArguments(injection, resolution))
+                {
+                    // Its own member has no values for the arguments, so only the Funcs supplying them can construct it.
+                    declarations[injection.Name] = $"internal {injection.TypeFullName} {injection.Name} => throw new global::System.InvalidOperationException(\"{injection.TypeFullName} can only be constructed through {deferrals.FuncsConstructing(injection)}, which supplies its arguments\");";
+                    continue;
+                }
+
                 declarations[injection.Name] = Declaration(injection, resolution.Creation);
 
                 foreach (var parameter in resolution.MissingParameters)
@@ -233,6 +241,12 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                     if (seenMissingParameters.Add((parameter.TypeFullName, parameter.Name)))
                         missingParameters.Add(parameter);
                 }
+            }
+
+            foreach (var parameter in deferrals.MissingParameters)
+            {
+                if (seenMissingParameters.Add((parameter.TypeFullName, parameter.Name)))
+                    missingParameters.Add(parameter);
             }
 
             // Collections are always "missing" (resolved as localized collections), and that
@@ -266,6 +280,8 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                                                             .Concat(interfaceMemberNames.Values)
                                                             .Concat(ordered.Select(injection => injection.Name.Replace("()", string.Empty)))
                                                             .Concat(ordered.Select(injection => injection.LazyFieldName))
+                                                            .Concat(deferrals.MemberNames)
+                                                            .Concat(deferrals.ParameterIdentifiers)
                                                             .Concat(analysis.GeneratedMaps.SelectMany(map => new[]
                                                             {
                                                                 map.MemberName,
@@ -315,6 +331,10 @@ public partial class {ClassName} : IContainer, IContainerScopeFactory, IContaine
                 log.Log(LogLevel.Information, $"Selecting {selection} for {pair.Key}");
                 declarations[ifaceMethodName] = $"internal {pair.Key} {ifaceMethodName} => {selection};";
             }
+
+            var deferredDeclarations = deferrals.Declarations(booleanIdentifiers).ToList();
+            for (var i = 0; i < deferredDeclarations.Count; i++)
+                declarations["deferred:" + i] = deferredDeclarations[i];
 
             var collectionDeclarations = new Dictionary<string, string>();
             foreach (var iface in interfaceInjectors.Keys)

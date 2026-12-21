@@ -196,6 +196,22 @@ public DependencyInjectionContainer(CommandLineOptions options)
 ```
 And will thus require the user to provide the value at container-creation time.
 
+### Deferred Resolution
+Any registered service `T` can also be requested as `Func<T>`, which resolves `T` from the container on every call, or as `Lazy<T>`, which resolves it once on first use. Lifetimes are unchanged: a `[Singleton]` is still shared, and anything disposable the container builds is still disposed with it. Because nothing is resolved until it is invoked, a `Func<T>`/`Lazy<T>` also breaks what would otherwise be a dependency cycle.
+
+To pass values the container cannot (or should not) supply, request `Func<TArg1, ..., T>`:
+```csharp
+[Inject]
+public class Greeter(string name, IClock clock) : IGreeter;
+
+[Inject]
+public class Lobby(Func<string, IGreeter> greeters)
+{
+  public void Welcome(string guest) => greeters(guest).Greet();
+}
+```
+Each argument goes to the parameter of its type of `T`'s implementation (arguments of the same type fill those parameters in declaration order), shadowing any service of that type; everything else is resolved from the container as usual, and the arguments are not passed on to the implementation's own dependencies. Every implementation `T` can select through its `[Boolean]` keys must use every argument and must not be a `[Singleton]`/`[Scoped]`, else error `FG010` is reported. An implementation that can only be built with the arguments does not add them to the container's constructor; resolving it directly throws an `InvalidOperationException` instead.
+
 ### Injecting Methods
 FactoryGenerator is not limited to only allowing for the injection of classes. Consider the following:
 ```csharp
