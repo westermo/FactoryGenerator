@@ -379,13 +379,16 @@ app.Run();
 The entry point can also be a class, such as an application class that has to derive from a UI framework's base class. A class cannot be implemented by forwarding, so its root holds the resolved instance as `.Value` instead and converts to the class implicitly; keep the root to dispose the world:
 
 ```csharp
-[assembly: EntryPoint<App>]
+using System;
+using FactoryGenerator.Attributes;
 
-[Inject]
-public sealed class App(Func<MainWindow> mainWindow) : Application { /* ... */ }
+[assembly: EntryPoint<App>]
 
 using var root = App.Resolve();
 App app = root; // the same instance as root.Value
+
+[Inject]
+public sealed class App(Func<MainWindow> mainWindow) : Application { /* ... */ }
 ```
 
 The class must be injected as itself: a class is injected as itself when it declares no interfaces of its own, or when it is marked `[Self]`. A base class can be the entry point when an implementation is injected `[As<TBase>]`.

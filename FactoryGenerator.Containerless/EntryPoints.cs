@@ -98,7 +98,7 @@ namespace FactoryGenerator.Containerless
             var qualifiedName = type.ToDisplayString(TypeFormat);
             var rootName = "RootFor" + RootNameSuffix(type);
             if (type is not INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Class } service || service.SpecialType == SpecialType.System_Object)
-                return Invalid($"Entry point {type} must be an interface or a class.");
+                return Invalid($"Entry point {type} must be an interface or a class other than object.");
 
             var @namespace = service.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : null;
             if (service.TypeKind == TypeKind.Class)

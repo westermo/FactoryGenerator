@@ -5,6 +5,21 @@ namespace FactoryGenerator.Containerless.Tests;
 public class ContainerlessGeneratorTests
 {
     [Test]
+    public void ObjectEntryPointDiagnosticExplainsObjectIsNotSupported()
+    {
+        var (runResult, _) = Harness.Run("""
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<object>]
+            """);
+
+        runResult.Results[0].Exception.ShouldBeNull();
+        var diagnostic = runResult.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Id.ShouldBe("FG006");
+        diagnostic.GetMessage().ShouldContain("class other than object");
+    }
+
+    [Test]
     public void ResolveSharesSingletonsGivesEachConsumerItsOwnTransientAndDisposesInReverseOrder()
     {
         var assembly = Harness.Load("""
