@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797853360675,
+  "lastUpdate": 1797853362524,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -3776,6 +3776,90 @@ window.BENCHMARK_DATA = {
             "value": 232465.86962890625,
             "unit": "ns",
             "range": "± 1737.7382490510136"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cf461039c452b2c2f199e88bca08dad5d1bac6ab",
+          "message": "Support Func<T>, Lazy<T> and Func<TArg..., T> in the container generator (#39)\n\n* Support Func<T>, Lazy<T> and Func<TArg..., T> in the container generator\n\nShare Func parsing, argument binding and FG010 between both generators via Core.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix deferred Func binding and discovery edge cases\n\nHandle nullable value arguments, constructor selection, shadowed identifiers, generic factory/map discovery, cycle validation and runtime disposal tracking.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Fix deferred wrapper and map discovery edge cases\n\nPreserve nullable wrapper identity, generic factory registrations, and explicit wrapper services. Keep Func reservations private and validate map requests against emitted bindings.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-21T12:33:46+01:00",
+          "tree_id": "8a8b6fba6c121386fe07e198083e59d9266dbf79",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/cf461039c452b2c2f199e88bca08dad5d1bac6ab"
+        },
+        "date": 1797853362505,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 6644294.323275862,
+            "unit": "ns",
+            "range": "± 496432.3246567818"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 3158330.302604167,
+            "unit": "ns",
+            "range": "± 332562.3740544399"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph",
+            "value": 713547.05625,
+            "unit": "ns",
+            "range": "± 190063.63925651158"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 3978644.4895833335,
+            "unit": "ns",
+            "range": "± 811687.9515635003"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 1501654.454375,
+            "unit": "ns",
+            "range": "± 138209.04887124785"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 12539.265709918478,
+            "unit": "ns",
+            "range": "± 1344.678869034528"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 431328.34694010415,
+            "unit": "ns",
+            "range": "± 135642.37198729347"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 507049.89215959824,
+            "unit": "ns",
+            "range": "± 3709.7179978118766"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 780711.8385416666,
+            "unit": "ns",
+            "range": "± 6474.150822982108"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 506611.9742838542,
+            "unit": "ns",
+            "range": "± 121023.71607105728"
           }
         ]
       }
