@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797853362524,
+  "lastUpdate": 1797853624274,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -2496,6 +2496,90 @@ window.BENCHMARK_DATA = {
             "value": 20.696810845534007,
             "unit": "ns",
             "range": "± 0.09259783094555313"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d1f345f7407921292b760319d22be1be090ded02",
+          "message": "Add agent instructions and skills; fix stale README feature bullets (#40)\n\n* Add agent instructions and skills; fix stale README feature bullets\n\nAdd AGENTS.md, path-scoped generator/test instructions, and skills for\nadding diagnostics, writing generator tests, verifying changes like CI,\nand running benchmarks. Remove the Static Extensions bullet (feature was\nremoved) and merge the duplicated Plugin Architecture bullets.\n\n* Update agent docs for FG010 moving into Core\n\nFG010 is now shared by both generators. Describe Core's diagnostics by\nfile instead of a fixed ID range, document promoting a containerless-only\ndiagnostic to Core, and note that containerless Resolve parameters also\nfollow RawInjections order.",
+          "timestamp": "2026-12-21T12:38:23+01:00",
+          "tree_id": "47520d7baf1a69b5e9a80694367c7b61b7bc4d11",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/d1f345f7407921292b760319d22be1be090ded02"
+        },
+        "date": 1797853623686,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveChain",
+            "value": 83.25422375542777,
+            "unit": "ns",
+            "range": "± 0.6253083338655282"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScoped",
+            "value": 7.636929754454356,
+            "unit": "ns",
+            "range": "± 0.016876259618836733"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingleton",
+            "value": 8.959894494464,
+            "unit": "ns",
+            "range": "± 0.023974818784998488"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveTransient",
+            "value": 9.994350041334446,
+            "unit": "ns",
+            "range": "± 0.03694268224246203"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveArray",
+            "value": 15.00958084066709,
+            "unit": "ns",
+            "range": "± 0.07478076045938593"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.Create",
+            "value": 5120.8432064819335,
+            "unit": "ns",
+            "range": "± 165.29582505353844"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateFromSelf",
+            "value": 5437.168239440918,
+            "unit": "ns",
+            "range": "± 157.93012023726584"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.CreateLifetimeScope",
+            "value": 5959.4584368896485,
+            "unit": "ns",
+            "range": "± 288.5167518036969"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveSingletonThroughScope",
+            "value": 22.475884004281117,
+            "unit": "ns",
+            "range": "± 0.04618173620767651"
+          },
+          {
+            "name": "Benchmarks.ResolveBenchmarks.ResolveScopedThroughScope",
+            "value": 17.734577142766543,
+            "unit": "ns",
+            "range": "± 0.05289972247613791"
           }
         ]
       }
