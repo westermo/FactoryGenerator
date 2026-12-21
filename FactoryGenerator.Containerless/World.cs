@@ -186,6 +186,7 @@ namespace FactoryGenerator.Containerless
                 var className = "Map" + Maps.Count;
                 var entries = new List<MapEntry>();
                 var factories = new List<Func<string>>();
+                Maps.Add((map, className, entries));
                 foreach (var entry in map.Entries)
                 {
                     if (!m_analysis.InterfaceInjectors.TryGetValue(entry.ServiceTypeFullName, out var possibilities))
@@ -207,7 +208,6 @@ namespace FactoryGenerator.Containerless
 
                 Nodes.Add(node);
                 m_maps[map.ServiceTypeFullName] = node;
-                Maps.Add((map, className, entries));
             }
 
             dependencies.Add((node, Condition.True));
@@ -330,6 +330,9 @@ namespace FactoryGenerator.Containerless
         private Func<string> Dependency(ParameterData parameter, WorldNode consumer)
         {
             var type = parameter.LookupTypeName;
+            if (m_analysis.InterfaceInjectors.ContainsKey(type))
+                return RequestValue(type, consumer.Dependencies);
+
             if (TryUnwrapParameterizedFunc(type) is { } parameterized)
                 return DeferredArgument(NodeKind.Func, parameterized.Service, consumer, parameterized.Arguments);
             if (TryUnwrapGeneric(type, FuncPrefix) is { } funcService)

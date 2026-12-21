@@ -12,7 +12,7 @@ namespace FactoryGenerator.Containerless
         /// </summary>
         private const int MaxNeedTerms = 8;
 
-        /// <summary>The local that deferred regions record what they construct in, for the root to dispose.</summary>
+        /// <summary>The local that root-owned regions record constructed disposables in.</summary>
         public const string OwnedLocal = "_owned";
 
         /// <summary>The body of <c>Resolve</c>.</summary>
@@ -21,12 +21,8 @@ namespace FactoryGenerator.Containerless
         /// <summary>True when a collection mixes unconditional and key-gated elements, needing the <c>Gather</c> helper.</summary>
         public bool UsesGather { get; private set; }
 
-        /// <summary>True when a deferred region records what it constructs in <see cref="OwnedLocal"/>.</summary>
+        /// <summary>True when root-owned disposables are recorded in <see cref="OwnedLocal"/>.</summary>
         public bool UsesOwnership { get; private set; }
-
-        /// <summary>The instances the body of <c>Resolve</c> constructs that the root must dispose, in construction order.</summary>
-        public IEnumerable<WorldNode> RootOwned =>
-            Nodes.Where(node => node.Region == Root && node.Kind == NodeKind.Instance && node.IsDisposable && !node.Need.IsFalse);
 
         public string RenderCondition(Condition condition) =>
             condition.Render((atom, value) => atom.StartsWith(KeyAtomPrefix, StringComparison.Ordinal)
@@ -179,10 +175,10 @@ namespace FactoryGenerator.Containerless
                 : $"global::System.Lazy<{node.TypeName}> {node.Local} = new(() =>\r\n{indent}{{\r\n{string.Join("\r\n", body)}\r\n{indent}    return {creation};\r\n{indent}}});";
         }
 
-        /// <summary>Records a disposable instance a world-owned deferred region constructs, for the root to dispose.</summary>
+        /// <summary>Records a disposable instance for disposal in reverse construction order with every other root-owned instance.</summary>
         private string Owned(WorldNode node, string creation)
         {
-            if (node.Region is not { Registers: true } || node.Kind != NodeKind.Instance || !node.IsDisposable)
+            if ((node.Region != Root && node.Region is not { Registers: true }) || node.Kind != NodeKind.Instance || !node.IsDisposable)
                 return creation;
 
             UsesOwnership = true;

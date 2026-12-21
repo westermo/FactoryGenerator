@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -22,14 +23,27 @@ namespace FactoryGenerator.Containerless
 
         public static string Write(EntryPointData entry, World world, string toolName, string version)
         {
+            var forwardedMemberNames = ForwardedMemberNames(entry.Forwarders);
             var maps = world.Maps.Select(map => (
                 Map: map.Map,
-                ClassName: map.ClassName,
+                SourceClassName: map.ClassName,
+                ClassName: GetUniqueMapClassName(map.ClassName, forwardedMemberNames),
                 Entries: map.Entries)).ToList();
-            var mapClassNames = new HashSet<string>(maps.Select(map => map.ClassName));
-            var statementTypeRewriter = new GeneratedStatementTypeNameRewriter(mapClassNames);
+            var mapConstructions = maps.ToDictionary(
+                map => world.Nodes.First(node => node.Kind == NodeKind.Map && node.TypeName == map.Map.ServiceTypeFullName).Local,
+                map => (map.SourceClassName, map.ClassName));
             var body = world.RenderStatements(world.Root, Indent)
-                            .Select(statement => statementTypeRewriter.Visit(SyntaxFactory.ParseStatement(statement))!.ToFullString())
+                            .Select(statement =>
+                            {
+                                var syntax = SyntaxFactory.ParseStatement(statement);
+                                var declaration = syntax is LocalDeclarationStatementSyntax local ? local.Declaration : null;
+                                (string SourceClassName, string ClassName)? mapConstruction = declaration is not null && declaration.Variables.Count == 1
+                                    && mapConstructions.TryGetValue(declaration.Variables[0].Identifier.ValueText, out var names)
+                                        ? names
+                                        : null;
+                                var rewriter = new GeneratedStatementTypeNameRewriter(mapConstruction?.SourceClassName, mapConstruction?.ClassName);
+                                return rewriter.Visit(syntax)!.ToFullString();
+                            })
                             .ToList();
 
             var value = world.Value();
@@ -38,11 +52,6 @@ namespace FactoryGenerator.Containerless
                 statements.Add($"{Indent}var {World.OwnedLocal} = new global::System.Collections.Generic.List<object>();");
             statements.AddRange(body);
 
-            var fields = world.RootOwned.Select((node, i) => (
-                Node: node,
-                Type: FullyQualifyTypeName(node.Need.IsTrue ? node.TypeName : node.TypeName + "?"),
-                Field: "m_disposable" + i,
-                Parameter: "disposable" + i)).ToList();
             var entryType = FullyQualifyTypeName(entry.QualifiedName);
             var constructorParameters = new List<string> { $"{entryType} value" };
             var constructorArguments = new List<string> { value };
@@ -52,16 +61,13 @@ namespace FactoryGenerator.Containerless
                 constructorArguments.Add(World.OwnedLocal);
             }
 
-            constructorParameters.AddRange(fields.Select(field => $"{field.Type} {field.Parameter}"));
-            constructorArguments.AddRange(fields.Select(field => field.Node.Local));
-
             var parameters = world.Booleans.Select(boolean => $"bool {boolean.Identifier}")
                                   .Concat(world.Externals.Select(external => $"{FullyQualifyTypeName(external.Parameter.TypeFullName)} {external.Identifier}"))
                                   .Append($"{entry.RootName}.Overrides? overrides = null")
                                   .ToList();
             var arguments = world.Booleans.Select(boolean => boolean.Identifier).Concat(world.Externals.Select(external => external.Identifier)).Append("overrides");
             var access = entry.IsPublic ? "public" : "internal";
-            var anyAsync = world.UsesOwnership || fields.Any(field => field.Node.Injection!.AsyncDisposable);
+            var anyAsync = world.UsesOwnership;
             var baseTypes = entry.IsInterface ? $"{entryType}, " : string.Empty;
             var summary = entry.IsInterface
                 ? @"Forwards every member to <see cref=""Value""/>
@@ -85,12 +91,12 @@ namespace FactoryGenerator.Containerless
     {access} sealed class {entry.RootName} : {baseTypes}global::System.IDisposable, global::System.IAsyncDisposable
     {{
         private readonly {entryType} m_value;
-{(world.UsesOwnership ? "        private readonly global::System.Collections.Generic.List<object> m_owned;\r\n" : string.Empty)}{string.Concat(fields.Select(field => $"        private readonly {field.Type} {field.Field};\r\n"))}        private int m_disposed;
+{(world.UsesOwnership ? "        private readonly global::System.Collections.Generic.List<object> m_owned;\r\n" : string.Empty)}        private int m_disposed;
 
         private {entry.RootName}({string.Join(", ", constructorParameters)})
         {{
             m_value = value;
-{(world.UsesOwnership ? "            m_owned = owned;\r\n" : string.Empty)}{string.Concat(fields.Select(field => $"            {field.Field} = {field.Parameter};\r\n"))}        }}
+{(world.UsesOwnership ? "            m_owned = owned;\r\n" : string.Empty)}        }}
 
         /// <summary>The resolved <see cref=""{entry.QualifiedName}""/>.</summary>
         public {entryType} Value => m_value;
@@ -120,9 +126,7 @@ namespace FactoryGenerator.Containerless
                 else if (owned[i] is global::System.IAsyncDisposable asyncDisposable)
                     asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
-" : string.Empty)}{string.Concat(Enumerable.Reverse(fields).Select(field => field.Node.Injection!.Disposable
-    ? $"            if ({field.Field} is global::System.IDisposable {field.Parameter}) {field.Parameter}.Dispose();\r\n"
-    : $"            if ({field.Field} is global::System.IAsyncDisposable {field.Parameter}) {field.Parameter}.DisposeAsync().AsTask().GetAwaiter().GetResult();\r\n"))}        }}
+" : string.Empty)}        }}
 ");
             builder.Append(anyAsync
                 ? $@"
@@ -138,9 +142,7 @@ namespace FactoryGenerator.Containerless
                 else if (owned[i] is global::System.IDisposable disposable)
                     disposable.Dispose();
             }
-" : string.Empty)}{string.Concat(Enumerable.Reverse(fields).Select(field => field.Node.Injection!.AsyncDisposable
-    ? $"            if ({field.Field} is global::System.IAsyncDisposable {field.Parameter}) await {field.Parameter}.DisposeAsync().ConfigureAwait(false);\r\n"
-    : $"            if ({field.Field} is global::System.IDisposable {field.Parameter}) {field.Parameter}.Dispose();\r\n"))}        }}
+" : string.Empty)}        }}
 "
                 : @"
         public global::System.Threading.Tasks.ValueTask DisposeAsync()
@@ -152,7 +154,7 @@ namespace FactoryGenerator.Containerless
 
             if (world.UsesOwnership)
                 builder.Append(@"
-        /// <summary>Records an instance a deferred factory constructed, for disposal with the root.</summary>
+        /// <summary>Records an instance for disposal with the root.</summary>
         private static T Own<T>(global::System.Collections.Generic.List<object> owned, T value) where T : class
         {
             lock (owned)
@@ -232,7 +234,7 @@ namespace FactoryGenerator.Containerless
             var qualifiedTypes = new Dictionary<(string KeyType, string ServiceType), (string KeyType, string ServiceType)>();
             var qualifiedEntries = map.Entries.Select(entry =>
             {
-                var keyType = FullyQualifyTypeName(entry.KeyTypeFullName);
+                var keyType = NormalizeDynamicForInterfaceBase(FullyQualifyTypeName(entry.KeyTypeFullName));
                 var serviceType = FullyQualifyTypeName(entry.ServiceTypeFullName);
                 qualifiedTypes[(entry.KeyTypeFullName, entry.ServiceTypeFullName)] = (keyType, serviceType);
                 return new MapEntry(keyType, entry.KeyMemberName, serviceType);
@@ -258,7 +260,7 @@ namespace FactoryGenerator.Containerless
             var qualifiedMap = new MapData(
                 NormalizeDynamicForInterfaceBase(FullyQualifyTypeName(map.ServiceTypeFullName)),
                 map.MemberName,
-                FullyQualifyTypeName(map.KeyTypeFullName),
+                NormalizeDynamicForInterfaceBase(FullyQualifyTypeName(map.KeyTypeFullName)),
                 FullyQualifyTypeName(map.ResultTypeFullName),
                 qualifiedEntries,
                 map.AmbiguousFamilies);
@@ -289,18 +291,62 @@ namespace FactoryGenerator.Containerless
         private static string NormalizeDynamicForInterfaceBase(string typeName) =>
             new DynamicToObjectTypeRewriter().Visit(SyntaxFactory.ParseTypeName(typeName))!.ToFullString();
 
+        private static HashSet<string> ForwardedMemberNames(string forwarders)
+        {
+            var members = SyntaxFactory.ParseCompilationUnit($"class __Forwarders {{\r\n{forwarders}\r\n}}")
+                                       .DescendantNodes()
+                                       .OfType<MemberDeclarationSyntax>();
+            return new HashSet<string>(members.Select(member => member switch
+                {
+                    BaseMethodDeclarationSyntax method => method switch
+                    {
+                        MethodDeclarationSyntax declaration => declaration.Identifier.ValueText,
+                        _ => null
+                    },
+                    PropertyDeclarationSyntax property => property.Identifier.ValueText,
+                    EventDeclarationSyntax @event => @event.Identifier.ValueText,
+                    EventFieldDeclarationSyntax eventField => eventField.Declaration.Variables.Select(variable => variable.Identifier.ValueText).FirstOrDefault(),
+                    _ => null
+                })
+                .OfType<string>(), StringComparer.Ordinal);
+        }
+
+        private static string GetUniqueMapClassName(string className, HashSet<string> reservedNames)
+        {
+            var uniqueName = className;
+            var suffix = 0;
+            while (!reservedNames.Add(uniqueName))
+                uniqueName = className + "_" + ++suffix;
+
+            return uniqueName;
+        }
+
         private sealed class GeneratedStatementTypeNameRewriter : CSharpSyntaxRewriter
         {
-            private readonly HashSet<string> m_mapClassNames;
+            private readonly string? m_generatedMapClassName;
+            private readonly string? m_renamedMapClassName;
 
-            public GeneratedStatementTypeNameRewriter(HashSet<string> mapClassNames) =>
-                m_mapClassNames = mapClassNames;
+            public GeneratedStatementTypeNameRewriter(string? generatedMapClassName, string? renamedMapClassName)
+            {
+                m_generatedMapClassName = generatedMapClassName;
+                m_renamedMapClassName = renamedMapClassName;
+            }
 
             public override SyntaxNode? VisitVariableDeclaration(VariableDeclarationSyntax node) =>
                 base.VisitVariableDeclaration(node.WithType(Qualify(node.Type)));
 
-            public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node) =>
-                base.VisitObjectCreationExpression(node.WithType(Qualify(node.Type)));
+            public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
+            {
+                if (m_generatedMapClassName is not null
+                    && node.Type is IdentifierNameSyntax identifier
+                    && identifier.Identifier.ValueText == m_generatedMapClassName)
+                {
+                    var renamed = SyntaxFactory.IdentifierName(m_renamedMapClassName!).WithTriviaFrom(node.Type);
+                    return base.VisitObjectCreationExpression(node.WithType(renamed));
+                }
+
+                return base.VisitObjectCreationExpression(node.WithType(Qualify(node.Type)));
+            }
 
             public override SyntaxNode? VisitCastExpression(CastExpressionSyntax node) =>
                 base.VisitCastExpression(node.WithType(Qualify(node.Type)));
@@ -313,8 +359,7 @@ namespace FactoryGenerator.Containerless
 
             private TypeSyntax Qualify(TypeSyntax type)
             {
-                if (type is IdentifierNameSyntax identifier
-                    && (identifier.Identifier.ValueText == "var" || m_mapClassNames.Contains(identifier.Identifier.ValueText)))
+                if (type is IdentifierNameSyntax identifier && identifier.Identifier.ValueText == "var")
                     return type;
 
                 return SyntaxFactory.ParseTypeName(FullyQualifyTypeName(type.WithoutTrivia().ToFullString())).WithTriviaFrom(type);
@@ -335,6 +380,7 @@ namespace FactoryGenerator.Containerless
             {
                 var visited = (GenericNameSyntax)base.VisitGenericName(node)!;
                 return node.Parent is QualifiedNameSyntax parent && parent.Right == node
+                    || node.Parent is AliasQualifiedNameSyntax alias && alias.Name == node
                     ? visited
                     : AddGlobalQualifier(visited);
             }
@@ -361,7 +407,9 @@ namespace FactoryGenerator.Containerless
         private sealed class DynamicToObjectTypeRewriter : CSharpSyntaxRewriter
         {
             public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node) =>
-                node.Identifier.ValueText == "dynamic"
+                node.Identifier.Text == "dynamic"
+                    && node.Parent is not QualifiedNameSyntax
+                    && node.Parent is not AliasQualifiedNameSyntax
                     ? SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.ObjectKeyword)).WithTriviaFrom(node)
                     : base.VisitIdentifierName(node);
         }
