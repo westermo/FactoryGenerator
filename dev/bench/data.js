@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856684212,
+  "lastUpdate": 1797856685945,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -4112,6 +4112,90 @@ window.BENCHMARK_DATA = {
             "value": 413141.1590494792,
             "unit": "ns",
             "range": "± 110206.40395743084"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "348f60842acbab1e598dcf83841fa00b36a5a7bc",
+          "message": "Allow classes as containerless entry points (#42)\n\n* Allow classes as containerless entry points\n\nA class can't be implemented by a forwarding root, so its root holds the\nresolved instance as Value and converts to it implicitly instead of\nderiving from it. Structs, enums, delegates and object are still FG006.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n* Clarify class entry point review feedback\n\nExplain why object is excluded from class entry points and correct the README sample's top-level statement ordering.\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>\n\n---------\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-21T13:30:19+01:00",
+          "tree_id": "ca4699abd9d049019e477798552abd1c9ef6d725",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/348f60842acbab1e598dcf83841fa00b36a5a7bc"
+        },
+        "date": 1797856685931,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 4811288.707932692,
+            "unit": "ns",
+            "range": "± 133322.00167296542"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 1836146.9056490385,
+            "unit": "ns",
+            "range": "± 126223.68416441693"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph",
+            "value": 238228.2921549479,
+            "unit": "ns",
+            "range": "± 3901.0244645604153"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 2176228.4616608797,
+            "unit": "ns",
+            "range": "± 67445.86969986324"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 926188.3115808824,
+            "unit": "ns",
+            "range": "± 17718.422487853044"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 6925.757794189453,
+            "unit": "ns",
+            "range": "± 38.55592300226936"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 148222.45268110794,
+            "unit": "ns",
+            "range": "± 3576.6459957058896"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 243664.75296223958,
+            "unit": "ns",
+            "range": "± 2834.471550603791"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 234906.8058268229,
+            "unit": "ns",
+            "range": "± 4436.636790609437"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 176735.82393973213,
+            "unit": "ns",
+            "range": "± 3115.9887379517936"
           }
         ]
       }
