@@ -12,11 +12,9 @@ with [Autofac](https://autofac.org/) beyond syntax choices.
 
 - **Attribute-based Generation:** Simply decorate your code with attributes like ```[Inject]```,```[Singleton]```,```[Self]``` and more and your IoC container will be woven together.
 - **Test-Overridability:** Need to swap out one injection for another to test something? Simply ```[Inject]``` a replacement inside your test project for a new container.
-- **Plugin Architecture:** Load AOT-compiled plugin assemblies at runtime and chain their containers together without reflection.
+- **Plugin Architecture:** Chain generated containers without reflection. JIT hosts can load plugin assemblies at runtime, and Native AOT apps can select plugins linked at publish time.
 - **Containerless Worlds:** Resolve a closed-world application once, as straight-line construction code with no container at all, for maximal JIT and AOT friendliness.
 - **Build-time Feature Switches:** Fix `[Boolean]` keys at build time so trimming and AOT compilation drop the implementations they disable.
-- **Static Extensions (C# 14+):** On .NET 10 and later, every registered interface gains a static ```Resolve``` method that inlines the full construction chain — no dictionary, no virtual dispatch.
-- **Plugin Architecture:** Chain generated containers without reflection. Native AOT apps can select plugins linked at publish time.
 
 ## Documentation
 
