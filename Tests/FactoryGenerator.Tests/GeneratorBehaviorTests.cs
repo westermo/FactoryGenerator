@@ -1486,6 +1486,211 @@ public sealed class Service
               .ShouldAllBe(output => output.Reason == IncrementalStepRunReason.Cached || output.Reason == IncrementalStepRunReason.Unchanged);
     }
 
+    [Test]
+    public void FuncAndLazyDeferResolutionThroughTheContainer()
+    {
+        var assemblyName = "Deferral" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using System;
+using System.Collections.Generic;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+
+namespace {{assemblyName}}
+{
+public interface IClock;
+public interface IWidget { int Id { get; } }
+public interface IExpensive;
+public interface IParent { IChild Child(); }
+public interface IChild;
+
+public static class Log
+{
+    public static List<string> Built { get; } = new();
+}
+
+[Inject, Singleton]
+public sealed class Clock : IClock
+{
+    public Clock() => Log.Built.Add("Clock");
+}
+
+[Inject]
+public sealed class Widget : IWidget
+{
+    private static int s_next;
+    public Widget(IClock clock) { Id = ++s_next; Log.Built.Add("Widget"); }
+    public int Id { get; }
+}
+
+[Inject]
+public sealed class Expensive : IExpensive
+{
+    public Expensive() => Log.Built.Add("Expensive");
+}
+
+// Deferral breaks the cycle Parent -> Child -> Parent.
+[Inject]
+public sealed class Parent(Func<IChild> children) : IParent
+{
+    public IChild Child() => children();
+}
+
+[Inject]
+public sealed class Child(IParent parent) : IChild;
+
+[Inject, Self]
+public sealed class App(Func<IWidget> widgets, Lazy<IExpensive> expensive, Func<IClock> clocks, IParent parent)
+{
+    public string Run()
+    {
+        var before = string.Join(",", Log.Built);
+        var first = widgets();
+        var second = widgets();
+        var sameExpensive = ReferenceEquals(expensive.Value, expensive.Value);
+        var sameClock = ReferenceEquals(clocks(), clocks());
+        return $"{before}|{first.Id != second.Id}|{sameExpensive}|{sameClock}|{parent.Child() is Child}|{string.Join(",", Log.Built)}";
+    }
+}
+
+public static class Probe
+{
+    public static string Run() => new DependencyInjectionContainer().Resolve<App>().Run();
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, []).ShouldBe("|True|True|True|True|Clock,Widget,Widget,Expensive");
+    }
+
+    [Test]
+    public void FuncArgumentsArePassedToTheImplementationAndTheRestIsResolved()
+    {
+        var assemblyName = "FuncArguments" + Guid.NewGuid().ToString("N");
+        var source = $$"""
+using System;
+using FactoryGenerator.Attributes;
+using {{assemblyName}}.Generated;
+
+namespace {{assemblyName}}
+{
+public interface IClock { string Now { get; } }
+public interface ITheme { string Name { get; } }
+public interface IGreeter { string Greet(); }
+public interface IPanel { string Theme { get; } }
+
+[Inject, Singleton]
+public sealed class Clock : IClock
+{
+    public string Now => "noon";
+}
+
+[Inject]
+public sealed class DefaultTheme : ITheme
+{
+    public string Name => "default";
+}
+
+public sealed class CustomTheme(string name) : ITheme
+{
+    public string Name => name;
+}
+
+[Inject]
+public sealed class Greeter(string name, IClock clock, string greeting) : IGreeter, IDisposable
+{
+    public static int Disposed;
+    public string Greet() => $"{greeting} {name} at {clock.Now}";
+    public void Dispose() => Disposed++;
+}
+
+[Inject, Boolean("Loud")]
+public sealed class LoudGreeter(string name, string greeting) : IGreeter
+{
+    public string Greet() => $"{greeting.ToUpperInvariant()} {name.ToUpperInvariant()}";
+}
+
+// Both the Func and the container can construct it: the argument shadows the registered ITheme.
+[Inject]
+public sealed class Panel(ITheme theme) : IPanel
+{
+    public string Theme => theme.Name;
+}
+
+[Inject, Self]
+public sealed class App(Func<string, string, IGreeter> greeters, Func<ITheme, IPanel> panels, IPanel panel)
+{
+    public string Run() => $"{greeters("Ada", "Hello").Greet()}|{greeters("Bob", "Hi").Greet()}|{panels(new CustomTheme("custom")).Theme}|{panel.Theme}";
+}
+
+public static class Probe
+{
+    public static string Run(bool loud)
+    {
+        var container = new DependencyInjectionContainer(loud);
+        var result = container.Resolve<App>().Run();
+        string direct;
+        try
+        {
+            container.Resolve<IGreeter>();
+            direct = "resolved";
+        }
+        catch (InvalidOperationException)
+        {
+            direct = "throws";
+        }
+
+        container.Dispose();
+        return $"{result}|{direct}|{Greeter.Disposed}";
+    }
+}
+}
+""";
+
+        var (runResult, outputCompilation) = RunGenerator(CreateCompilation(assemblyName, source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldBeEmpty();
+        outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+            .ShouldBeEmpty();
+
+        var probe = System.Reflection.Assembly.Load(EmitAssembly(outputCompilation)).GetType($"{assemblyName}.Probe")!;
+        probe.GetMethod("Run")!.Invoke(null, [false]).ShouldBe("Hello Ada at noon|Hi Bob at noon|custom|default|throws|2");
+        probe.GetMethod("Run")!.Invoke(null, [true]).ShouldBe("HELLO ADA|HI BOB|custom|default|throws|2");
+    }
+
+    [Test]
+    [Arguments("public sealed class Widget(string name) : IWidget;", "System.Func<string, int, IWidget>")]
+    [Arguments("public sealed class Widget(string name) : IWidget; [Inject, Boolean(\"Plain\")] public sealed class PlainWidget : IWidget;", "System.Func<string, IWidget>")]
+    [Arguments("[Singleton] public sealed class Widget(string name) : IWidget;", "System.Func<string, IWidget>")]
+    public void InvalidFuncArgumentsAreReported(string widget, string func)
+    {
+        var source = $$"""
+using FactoryGenerator.Attributes;
+
+namespace Sample
+{
+public interface IWidget;
+[Inject] {{widget}}
+[Inject] public sealed class App({{func}} widgets);
+}
+""";
+
+        var (runResult, _) = RunGenerator(CreateCompilation(source));
+        runResult.Results[0].Exception.ShouldBeNull();
+        runResult.Results[0].Diagnostics.ShouldHaveSingleItem().Id.ShouldBe("FG010");
+    }
+
     private static CSharpCompilation CreateCompilation(string assemblyName, string source, params MetadataReference[] additionalReferences)
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview));

@@ -1,0 +1,140 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+
+namespace FactoryGenerator
+{
+    /// <summary>
+    /// Deferred requests shared by both code generators: a service may be requested as <c>Func&lt;T&gt;</c>,
+    /// <c>Lazy&lt;T&gt;</c>, or <c>Func&lt;TArg..., T&gt;</c>, whose arguments supply parameters of <c>T</c>'s
+    /// implementation.
+    /// </summary>
+    internal static partial class GeneratorCore
+    {
+        internal const string FuncPrefix = "System.Func<";
+        internal const string LazyPrefix = "System.Lazy<";
+
+        /// <summary>
+        /// The services available for injection, plus every deferred request of them: <c>Func&lt;T&gt;</c> and
+        /// <c>Lazy&lt;T&gt;</c> of each service, and every <c>Func&lt;TArg..., T&gt;</c> of a service that an injection
+        /// requests (these cannot be listed up front).
+        /// </summary>
+        internal static HashSet<string> WithDeferredRequests(InjectionAnalysis analysis)
+        {
+            var available = new HashSet<string>(analysis.AvailableInterfaceFullNames, StringComparer.Ordinal);
+            foreach (var service in analysis.InterfaceInjectors.Keys)
+            {
+                available.Add(FuncPrefix + service + ">");
+                available.Add(LazyPrefix + service + ">");
+            }
+
+            foreach (var injection in analysis.Ordered)
+            {
+                var parameters = injection.Constructors.SelectMany(constructor => constructor.Parameters);
+                if (injection.Lambda is { } lambda)
+                    parameters = parameters.Concat(lambda.MethodParameters);
+                foreach (var parameter in parameters)
+                {
+                    if (TryUnwrapParameterizedFunc(parameter.LookupTypeName) is { } func && analysis.InterfaceInjectors.ContainsKey(func.Service))
+                        available.Add(parameter.LookupTypeName);
+                }
+            }
+
+            return available;
+        }
+
+        /// <summary>The type argument of <c>prefix&lt;...&gt;</c>, e.g. <c>T</c> of <c>System.Func&lt;T&gt;</c>.</summary>
+        internal static string? TryUnwrapGeneric(string typeName, string prefix) =>
+            typeName.StartsWith(prefix, StringComparison.Ordinal) && typeName.EndsWith(">", StringComparison.Ordinal)
+                ? typeName.Substring(prefix.Length, typeName.Length - prefix.Length - 1)
+                : null;
+
+        /// <summary>Splits <c>System.Func&lt;TArg..., T&gt;</c> with at least one argument into its argument types and <c>T</c>.</summary>
+        internal static (IReadOnlyList<string> Arguments, string Service)? TryUnwrapParameterizedFunc(string typeName)
+        {
+            if (TryUnwrapGeneric(typeName, FuncPrefix) is not { } inner)
+                return null;
+
+            var parts = new List<string>();
+            var depth = 0;
+            var start = 0;
+            for (var i = 0; i < inner.Length; i++)
+            {
+                switch (inner[i])
+                {
+                    case '<' or '(' or '[':
+                        depth++;
+                        break;
+                    case '>' or ')' or ']':
+                        depth--;
+                        break;
+                    case ',' when depth == 0:
+                        parts.Add(inner.Substring(start, i - start).Trim());
+                        start = i + 1;
+                        break;
+                }
+            }
+
+            if (parts.Count == 0)
+                return null;
+            parts.Add(inner.Substring(start).Trim());
+            return (parts.Take(parts.Count - 1).ToList(), parts[parts.Count - 1]);
+        }
+
+        /// <summary>The arguments of a <c>Func&lt;TArg..., T&gt;</c>, as the parameters its factory declares.</summary>
+        internal sealed class FuncArguments
+        {
+            private readonly List<(string Type, string Identifier)> m_arguments;
+
+            public FuncArguments(string func, List<(string Type, string Identifier)> arguments)
+            {
+                Func = func;
+                m_arguments = arguments;
+            }
+
+            /// <summary>The requested <c>Func</c>, for diagnostics.</summary>
+            public string Func { get; }
+
+            public IReadOnlyList<(string Type, string Identifier)> Arguments => m_arguments;
+            public IEnumerable<string> Types => m_arguments.Select(argument => LookupType(argument.Type));
+            public IEnumerable<string> Identifiers => m_arguments.Select(argument => argument.Identifier);
+
+            /// <summary>An implementation shared by its consumers cannot be given arguments per call.</summary>
+            public void RejectShared(InjectionData implementation)
+            {
+                if (implementation.Singleton || implementation.Scoped)
+                    throw new GeneratorDiagnosticException(InvalidFuncArguments,
+                        $"{Func} cannot construct {implementation.TypeFullName}: it is shared, so it cannot be given arguments per call.");
+            }
+
+            /// <summary>
+            /// Binds every argument to a parameter of its type: arguments of the same type fill the parameters of that
+            /// type in declaration order. An implementation that leaves an argument unused is an error.
+            /// </summary>
+            public Dictionary<ParameterData, string> Bind(ImmutableArray<ParameterData> parameters, InjectionData implementation)
+            {
+                var remaining = m_arguments.GroupBy(argument => LookupType(argument.Type), StringComparer.Ordinal)
+                                           .ToDictionary(group => group.Key, group => new Queue<string>(group.Select(argument => argument.Identifier)), StringComparer.Ordinal);
+                var bound = new Dictionary<ParameterData, string>();
+                foreach (var parameter in parameters)
+                {
+                    if (remaining.TryGetValue(parameter.LookupTypeName, out var identifiers) && identifiers.Count > 0)
+                        bound[parameter] = identifiers.Dequeue();
+                }
+
+                var unused = remaining.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key).ToList();
+                if (unused.Count > 0)
+                    throw new GeneratorDiagnosticException(InvalidFuncArguments,
+                        $"{Func} cannot construct {implementation.TypeFullName}: it takes no parameter for the argument(s) of type {string.Join(", ", unused)}.");
+                return bound;
+            }
+
+            /// <summary>The services available to an implementation, plus the arguments supplied for it.</summary>
+            public HashSet<string> Extend(HashSet<string> available) =>
+                new(available.Concat(Types), StringComparer.Ordinal);
+
+            private static string LookupType(string type) => type.TrimEnd('?');
+        }
+    }
+}
