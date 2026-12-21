@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797853624274,
+  "lastUpdate": 1797853625904,
   "repoUrl": "https://github.com/westermo/FactoryGenerator",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -3944,6 +3944,90 @@ window.BENCHMARK_DATA = {
             "value": 506611.9742838542,
             "unit": "ns",
             "range": "± 121023.71607105728"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d1f345f7407921292b760319d22be1be090ded02",
+          "message": "Add agent instructions and skills; fix stale README feature bullets (#40)\n\n* Add agent instructions and skills; fix stale README feature bullets\n\nAdd AGENTS.md, path-scoped generator/test instructions, and skills for\nadding diagnostics, writing generator tests, verifying changes like CI,\nand running benchmarks. Remove the Static Extensions bullet (feature was\nremoved) and merge the duplicated Plugin Architecture bullets.\n\n* Update agent docs for FG010 moving into Core\n\nFG010 is now shared by both generators. Describe Core's diagnostics by\nfile instead of a fixed ID range, document promoting a containerless-only\ndiagnostic to Core, and note that containerless Resolve parameters also\nfollow RawInjections order.",
+          "timestamp": "2026-12-21T12:38:23+01:00",
+          "tree_id": "47520d7baf1a69b5e9a80694367c7b61b7bc4d11",
+          "url": "https://github.com/westermo/FactoryGenerator/commit/d1f345f7407921292b760319d22be1be090ded02"
+        },
+        "date": 1797853625887,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ConstructorGraph",
+            "value": 5863379.3328125,
+            "unit": "ns",
+            "range": "± 130915.69221455332"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_NoiseHeavyProject",
+            "value": 2742305.0619791667,
+            "unit": "ns",
+            "range": "± 455239.23777042894"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_FeatureRichGraph",
+            "value": 463676.3447265625,
+            "unit": "ns",
+            "range": "± 106397.70389091985"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_MultiAssemblyOverrideGraph",
+            "value": 2561000.7996651786,
+            "unit": "ns",
+            "range": "± 44419.72736810233"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Cold_ManyAssembliesGraph",
+            "value": 1134970.2466517857,
+            "unit": "ns",
+            "range": "± 25836.561782741646"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_NoOpRerun",
+            "value": 9307.76416015625,
+            "unit": "ns",
+            "range": "± 146.72600448841763"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_UnrelatedEdit",
+            "value": 338323.61477864586,
+            "unit": "ns",
+            "range": "± 85670.15144602038"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_InjectedSignatureEdit",
+            "value": 459086.25852864585,
+            "unit": "ns",
+            "range": "± 111478.88298064773"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_AddInjection",
+            "value": 390783.9104817708,
+            "unit": "ns",
+            "range": "± 4943.398117338148"
+          },
+          {
+            "name": "Benchmarks.GeneratorBenchmarks.Incremental_ReferenceAssemblyChange",
+            "value": 413141.1590494792,
+            "unit": "ns",
+            "range": "± 110206.40395743084"
           }
         ]
       }
