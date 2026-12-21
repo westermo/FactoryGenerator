@@ -98,6 +98,8 @@ namespace FactoryGenerator
 
     internal sealed class ParameterData : IEquatable<ParameterData>
     {
+        private readonly string m_lookupTypeName;
+
         public string TypeFullName { get; }
         public string TypeMemberName { get; }
         public bool HasExplicitDefault { get; }
@@ -112,16 +114,17 @@ namespace FactoryGenerator
         public bool IsCollection => CollectionKind != CollectionKind.None;
 
         /// <summary>The service type to look up for this parameter, removing only reference-type nullable annotations.</summary>
-        public string LookupTypeName => IsNullable && !IsNullableValueType ? TypeFullName.TrimEnd('?') : TypeFullName;
+        public string LookupTypeName => m_lookupTypeName;
 
         public ParameterData(
             string typeFullName, string typeMemberName,
             bool hasExplicitDefault, bool isParams, string name,
             CollectionKind collectionKind, string? collectionElementFullName, string? collectionElementMemberName,
-            bool isNullable, bool isNullableValueType)
+            bool isNullable, bool isNullableValueType, string? lookupTypeName = null)
         {
             TypeFullName = typeFullName;
             TypeMemberName = typeMemberName;
+            m_lookupTypeName = lookupTypeName ?? (isNullable && !isNullableValueType ? typeFullName.TrimEnd('?') : typeFullName);
             HasExplicitDefault = hasExplicitDefault;
             IsParams = isParams;
             Name = name;

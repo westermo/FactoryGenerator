@@ -25,29 +25,40 @@ namespace FactoryGenerator
         private static void ValidateMapRequests(
             ImmutableArray<MapData> maps,
             IEnumerable<InjectionData> ordered,
-            IReadOnlyDictionary<InjectionData, InjectionResolution> resolutions)
+            IReadOnlyDictionary<InjectionData, InjectionResolution> resolutions,
+            ISet<string> availableServices,
+            Deferrals deferrals)
         {
             var ambiguous = maps.Where(map => map.IsAmbiguous).ToDictionary(map => map.ServiceTypeFullName, StringComparer.Ordinal);
             if (ambiguous.Count == 0)
                 return;
 
+            var requests = new List<(InjectionData Injection, ParameterData Parameter)>();
             foreach (var injection in ordered)
             {
-                var parameters = resolutions[injection].ConstructorParameters
-                                 ?? injection.Lambda?.MethodParameters
-                                 ?? ImmutableArray<ParameterData>.Empty;
-                foreach (var parameter in parameters)
-                {
-                    var serviceType = TryUnwrapParameterizedFunc(parameter.LookupTypeName)?.Service
-                                      ?? TryUnwrapGeneric(parameter.LookupTypeName, FuncPrefix)
-                                      ?? TryUnwrapGeneric(parameter.LookupTypeName, LazyPrefix)
-                                      ?? parameter.LookupTypeName;
-                    if (!ambiguous.TryGetValue(serviceType, out var map))
-                        continue;
+                var resolution = resolutions[injection];
+                if (!deferrals.RequiresArguments(injection, resolution))
+                    requests.AddRange(resolution.MissingParameters.Select(parameter => (injection, parameter)));
+            }
 
-                    throw new GeneratorDiagnosticException(AmbiguousMap,
-                        $"Cannot infer which generic service family should provide {map.ServiceTypeFullName} for {injection.TypeFullName}. Matching families: {string.Join(", ", map.AmbiguousFamilies)}. Add an explicit [Inject] implementation of {map.ServiceTypeFullName} to resolve the ambiguity.");
-                }
+            foreach (var (injection, resolution) in deferrals.FuncResolutions)
+                requests.AddRange(resolution.MissingParameters.Select(parameter => (injection, parameter)));
+
+            foreach (var (injection, parameter) in requests)
+            {
+                // A registered wrapper is a service in its own right; it does not request map inference.
+                if (availableServices.Contains(parameter.LookupTypeName))
+                    continue;
+
+                var serviceType = TryUnwrapParameterizedFunc(parameter.LookupTypeName)?.Service
+                                  ?? TryUnwrapGeneric(parameter.LookupTypeName, FuncPrefix)
+                                  ?? TryUnwrapGeneric(parameter.LookupTypeName, LazyPrefix)
+                                  ?? parameter.LookupTypeName;
+                if (!ambiguous.TryGetValue(serviceType, out var map))
+                    continue;
+
+                throw new GeneratorDiagnosticException(AmbiguousMap,
+                    $"Cannot infer which generic service family should provide {map.ServiceTypeFullName} for {injection.TypeFullName}. Matching families: {string.Join(", ", map.AmbiguousFamilies)}. Add an explicit [Inject] implementation of {map.ServiceTypeFullName} to resolve the ambiguity.");
             }
         }
 

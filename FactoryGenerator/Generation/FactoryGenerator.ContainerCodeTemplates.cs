@@ -31,7 +31,7 @@ namespace FactoryGenerator
             var resolutions = ResolveInjections(ordered, deferrals);
 
             CheckForCycles(interfaceInjectors, availableInterfaceFullNames, resolutions, deferrals);
-            ValidateMapRequests(analysis.Maps, ordered, resolutions);
+            ValidateMapRequests(analysis.Maps, ordered, resolutions, analysis.AvailableInterfaceFullNames, deferrals);
             log.Log(LogLevel.Debug, "Starting Code Generation");
             var usingStatements = $@"
 using System;

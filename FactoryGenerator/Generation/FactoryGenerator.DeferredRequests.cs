@@ -57,8 +57,9 @@ namespace FactoryGenerator
             /// <summary>The services available for injection, plus every deferred request of them.</summary>
             public HashSet<string> Available { get; }
 
-            /// <summary>The members generated for parameterized requests, which other identifiers must not use.</summary>
-            public IEnumerable<string> MemberNames => m_memberNames;
+            /// <summary>The dispatcher and helper members generated for parameterized requests.</summary>
+            public IEnumerable<string> MemberNames =>
+                m_funcs.Values.SelectMany(func => new[] { func.Member }.Concat(func.ImplementationMembers.Values));
 
             /// <summary>The parameter identifiers used by generated Func members.</summary>
             public IEnumerable<string> ParameterIdentifiers =>
@@ -67,6 +68,10 @@ namespace FactoryGenerator
             /// <summary>External values the implementations constructed by parameterized requests need.</summary>
             public IEnumerable<ParameterData> MissingParameters =>
                 m_funcs.Values.SelectMany(func => func.Implementations.Values.SelectMany(resolution => resolution.MissingParameters));
+
+            /// <summary>The resolutions emitted for parameterized Func implementations.</summary>
+            public IEnumerable<(InjectionData Injection, InjectionResolution Resolution)> FuncResolutions =>
+                m_funcs.Values.SelectMany(func => func.Implementations.Select(pair => (pair.Key, pair.Value)));
 
             /// <summary>The value of a deferred request, or null when the parameter is not one.</summary>
             public string? Argument(ParameterData parameter)

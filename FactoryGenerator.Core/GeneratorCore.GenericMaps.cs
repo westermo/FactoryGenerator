@@ -32,6 +32,11 @@ namespace FactoryGenerator
                 token.ThrowIfCancellationRequested();
                 foreach (var parameter in GetInjectedParameters(injection.Symbol))
                 {
+                    // An explicitly registered deferred service is resolved directly, without inferring its target map.
+                    if (parameter.Type is INamedTypeSymbol registeredType
+                        && services.Contains((INamedTypeSymbol)registeredType.WithNullableAnnotation(NullableAnnotation.NotAnnotated)))
+                        continue;
+
                     // An explicitly registered map takes precedence over a generated one.
                     if (DeferredServiceType(parameter.Type) is { } deferredType)
                     {

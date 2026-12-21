@@ -23,7 +23,41 @@ namespace FactoryGenerator
                 || named.ContainingNamespace?.ToDisplayString() != "System")
                 return null;
 
-            return named.Name == "Func" || named.Name == "Lazy" ? named.TypeArguments[named.TypeArguments.Length - 1] : null;
+            return named.Name == "Func" || named.Name == "Lazy"
+                ? NormalizeNullableReferenceAnnotations(named.TypeArguments[named.TypeArguments.Length - 1])
+                : null;
+        }
+
+        /// <summary>
+        /// Nullable-reference annotations do not change a service's identity, but nullable value types do.
+        /// Normalize annotations recursively so deferred requests match the names used for registered services.
+        /// </summary>
+        private static ITypeSymbol NormalizeNullableReferenceAnnotations(ITypeSymbol type)
+        {
+            if (type is INamedTypeSymbol named && named.TypeArguments.Length > 0)
+            {
+                var arguments = named.TypeArguments.Select(NormalizeNullableReferenceAnnotations).ToArray();
+                var normalized = named.ConstructedFrom.Construct(arguments);
+                return normalized.WithNullableAnnotation(
+                    type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated
+                        ? NullableAnnotation.NotAnnotated
+                        : type.NullableAnnotation);
+            }
+
+            return type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated
+                ? type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
+                : type;
+        }
+
+        /// <summary>The lookup name for a deferred wrapper, with nullable-reference result annotations removed.</summary>
+        internal static string DeferredLookupTypeName(ITypeSymbol type)
+        {
+            if (type is not INamedTypeSymbol named || DeferredServiceType(type) is not { } serviceType)
+                return type.ToString()!;
+
+            var arguments = named.TypeArguments.Select(argument => argument.ToString()!).ToArray();
+            arguments[arguments.Length - 1] = serviceType.ToString()!;
+            return $"{named.ContainingNamespace}.{named.Name}<{string.Join(", ", arguments)}>";
         }
 
         /// <summary>

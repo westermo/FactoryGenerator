@@ -192,7 +192,10 @@ namespace FactoryGenerator
                 parameter.HasExplicitDefaultValue, parameter.IsParams, parameter.Name,
                 collectionKind, elemFull, elemMember,
                 isNullable,
-                parameter.Type is INamedTypeSymbol nullableType && nullableType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T);
+                parameter.Type is INamedTypeSymbol nullableType && nullableType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T,
+                lookupTypeName: GeneratorCore.DeferredServiceType(parameter.Type) is not null
+                    ? GeneratorCore.DeferredLookupTypeName(parameter.Type)
+                    : null);
         }
 
         /// <summary>
