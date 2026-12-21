@@ -1191,17 +1191,41 @@ public class ContainerlessGeneratorTests
                 }
 
                 [Inject]
+                public sealed class IntHandler : IHandler<int>
+                {
+                    public string Name => "int";
+                }
+
+                [Inject]
+                public sealed class MapHandler : IHandler<global::FactoryGenerator.IMap<int, object>>
+                {
+                    public string Name => "map";
+                }
+
+                [Inject]
+                public sealed class NativeIntHandler : IHandler<nint>
+                {
+                    public string Name => "native";
+                }
+
+                [Inject]
                 public sealed class App(
                     global::FactoryGenerator.IMap<A.B.IKey, IHandler> nested,
                     global::FactoryGenerator.IMap<A_B.IKey, IHandler> underscored,
-                    global::FactoryGenerator.IMap<object, IHandler> all) : IApp
+                    global::FactoryGenerator.IMap<object, IHandler> all,
+                    global::FactoryGenerator.IMap<global::FactoryGenerator.IMap<int, object>, IHandler> maps,
+                    global::FactoryGenerator.IMap<int, object> integers,
+                    global::FactoryGenerator.IMap<nint, dynamic> native) : IApp
                 {
                     public string Run() => string.Join("|",
                         nested.Get(new A.B.Key()).Name,
                         underscored.Get(new A_B.Key()).Name,
                         all.Get(new A.B.Key()).Name,
                         all.Get(new A_B.Key()).Name,
-                        all.Get(new int[] { 1 }).Name);
+                        all.Get(new int[] { 1 }).Name,
+                        maps.Get<global::FactoryGenerator.IMap<int, object>>().Name,
+                        ((IHandler)integers.Get<int>()).Name,
+                        native.Get<nint>().Name);
                 }
 
                 public static class Probe
@@ -1215,7 +1239,253 @@ public class ContainerlessGeneratorTests
             }
             """);
 
-        assembly.Probe().ShouldBe("nested|underscored|nested|underscored|array");
+        assembly.Probe().ShouldBe("nested|underscored|nested|underscored|array|map|int|native");
+    }
+
+    [Test]
+    public void MapImplementationsDoNotShadowUserMapTypesWhenEarlierMapIsUnavailable()
+    {
+        var assembly = Harness.Load("""
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace A.B
+            {
+                public interface IKey;
+                public sealed class Key : IKey;
+            }
+
+            namespace A_B
+            {
+                public interface IKey;
+                public sealed class Key : IKey;
+            }
+
+            namespace Sample
+            {
+                public interface IApp { string Run(); }
+                public interface IHandler { string Name { get; } }
+                public interface IHandler<T> : IHandler;
+
+                [Inject]
+                public sealed class FirstHandler : IHandler<A.B.Key>
+                {
+                    public string Name => "first";
+                }
+
+                [Inject]
+                public sealed class SecondHandler : IHandler<A_B.Key>
+                {
+                    public string Name => "second";
+                }
+
+                [Inject, Boolean("UseAlternate")]
+                public sealed class Alternate(global::FactoryGenerator.IMap<A.B.IKey, IHandler> map) : IApp
+                {
+                    public string Run() => map.Get(new A.B.Key()).Name;
+                }
+
+                [Inject]
+                public sealed class Map0(global::FactoryGenerator.IMap<A_B.IKey, IHandler> map) : IApp
+                {
+                    public string Run() => map.Get(new A_B.Key()).Name;
+                }
+
+                public sealed class FactoryGenerator;
+
+                public static class Probe
+                {
+                    public static string Run()
+                    {
+                        using var root = IApp.Resolve(false);
+                        return root.Run();
+                    }
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("second");
+    }
+
+    [Test]
+    public void MapFactoryConstructsSharedDependenciesAfterAnOverriddenConsumerIsSkipped()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using System.Collections.Generic;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+
+            namespace Sample;
+
+            public static class Log
+            {
+                public static List<string> Built { get; } = new();
+                public static List<string> Disposed { get; } = new();
+            }
+
+            public interface IApp { string Run(); }
+            public interface IConsumer;
+            public interface IClock { string Name { get; } }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Key : IKey;
+
+            [Inject, Singleton]
+            public sealed class Clock : IClock, IDisposable
+            {
+                public string Name => "clock";
+                public Clock() => Log.Built.Add("Clock");
+                public void Dispose() => Log.Disposed.Add("Clock");
+            }
+
+            [Inject]
+            public sealed class Consumer(IClock clock) : IConsumer;
+
+            public sealed class FakeConsumer : IConsumer;
+
+            [Inject]
+            public sealed class Handler : IHandler<Key>
+            {
+                private readonly IClock m_clock;
+
+                public Handler(IClock clock)
+                {
+                    m_clock = clock;
+                    Log.Built.Add("Handler");
+                }
+
+                public string Name => m_clock.Name;
+            }
+
+            [Inject]
+            public sealed class App(IConsumer consumer, IMap<IKey, IHandler> map) : IApp
+            {
+                public string Run() => map.Get<Key>().Name;
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var root = IApp.Resolve(overrides: new() { Consumer = new FakeConsumer() });
+                    var beforeLookup = string.Join(",", Log.Built);
+                    var result = root.Run();
+                    var beforeDisposal = string.Join(",", Log.Disposed);
+                    root.Dispose();
+                    return $"{beforeLookup}|{result}|{string.Join(",", Log.Built)}|{beforeDisposal}|{string.Join(",", Log.Disposed)}";
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("|clock|Clock,Handler||Clock");
+    }
+
+    [Test]
+    public void SharedMapServiceBranchesFollowFeatureSwitchChanges()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+            [assembly: FeatureSwitch("Containerless.Tests.SharedMapBranch")]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IKey;
+            public interface IHandler { string Name { get; } }
+            public interface IHandler<T> : IHandler where T : IKey;
+            public sealed class Key : IKey;
+
+            [Inject, Singleton]
+            public sealed class FallbackHandler : IHandler<Key>
+            {
+                public string Name => "fallback";
+            }
+
+            [Inject, Singleton, Boolean("Containerless.Tests.SharedMapBranch")]
+            public sealed class SwitchHandler : IHandler<Key>
+            {
+                public string Name => "switch";
+            }
+
+            [Inject]
+            public sealed class App(IHandler<Key> direct, IMap<IKey, IHandler> map) : IApp
+            {
+                public string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.SharedMapBranch", true);
+                    var enabled = map.Get<Key>().Name;
+                    AppContext.SetSwitch("Containerless.Tests.SharedMapBranch", false);
+                    var disabled = map.Get<Key>().Name;
+                    return $"{direct.Name}|{enabled}|{disabled}";
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.SharedMapBranch", false);
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("fallback|switch|fallback");
+    }
+
+    [Test]
+    public void DeferredFactoryDependenciesDoNotInheritTheAppFeatureSwitch()
+    {
+        var assembly = Harness.Load("""
+            using System;
+            using FactoryGenerator.Attributes;
+
+            [assembly: EntryPoint<Sample.IApp>]
+            [assembly: FeatureSwitch("Containerless.Tests.DeferredApp")]
+
+            namespace Sample;
+
+            public interface IApp { string Run(); }
+            public interface IWidget { string Name { get; } }
+
+            [Inject]
+            public sealed class Widget : IWidget
+            {
+                public string Name => "widget";
+            }
+
+            [Inject, Boolean("Containerless.Tests.DeferredApp")]
+            public sealed class App(Func<IWidget> widgets) : IApp
+            {
+                public string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.DeferredApp", false);
+                    return widgets().Name;
+                }
+            }
+
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    AppContext.SetSwitch("Containerless.Tests.DeferredApp", true);
+                    using var root = IApp.Resolve();
+                    return root.Run();
+                }
+            }
+            """);
+
+        assembly.Probe().ShouldBe("widget");
     }
 
     [Test]

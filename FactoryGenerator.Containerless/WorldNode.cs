@@ -89,7 +89,7 @@ namespace FactoryGenerator.Containerless
         /// <summary>A shared node (singleton or map) only reachable through deferred requests, built in a <c>Lazy</c> of its own.</summary>
         public bool IsLazySingleton => Kind is NodeKind.Instance or NodeKind.Map && Region?.Owner == this;
 
-        /// <summary>Used from another region, so its construction condition includes deferred consumers.</summary>
+        /// <summary>Used from another region, so a shared node is initialized lazily and its needs are propagated across regions.</summary>
         public bool IsUsedAcrossRegions { get; set; }
 
         /// <summary>

@@ -183,7 +183,7 @@ namespace FactoryGenerator.Containerless
             {
                 EnterPath(map.ServiceTypeFullName, map.ServiceTypeFullName);
                 node = new WorldNode(NodeKind.Map, ReserveLocal("_" + LowerFirst(WithoutInterfacePrefix(ShortName(map.ResultTypeFullName))) + "Map"), map.ServiceTypeFullName);
-                var className = "Map_" + map.MemberName;
+                var className = "Map" + Maps.Count;
                 var entries = new List<MapEntry>();
                 var factories = new List<Func<string>>();
                 foreach (var entry in map.Entries)
